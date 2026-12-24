@@ -1,0 +1,1469 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>一板成真 FirstBoard · __PROJECT_NAME__ · 3D 分层工作台</title>
+<!--
+  FirstBoard Rust 独立 3D 工作台模板（零外部依赖 / 零网络请求）
+  三个占位符各只出现一次，由 Rust 端做字符串替换：
+    1) 标题占位  → 工程名，纯文本，写在 <title> 里
+    2) 配置占位  → 运行时 JSON，写在脚本第一行的 FB_CONFIG 赋值处（字段见文件末尾注释）
+    3) 图层占位  → 7 个真实 SVG 片段，写在 #scene-3d 容器内，每个带 data-layer：
+       top_silk / top_mask / top_copper / fr4_core / bottom_copper / bottom_mask / bottom_silk
+  页头工程名由脚本按配置回填；本页不连接 EDA 软件、不触发任何购买动作、
+  不发起任何网络请求，也不做动态 HTML 注入。
+
+  宽度护栏（防横向溢出）：
+    · CSS：html/body 关闭横向滚动，容器 max-width: min(1180px, 100%)，
+      flex/grid 子项 min-width: 0，长文本 overflow-wrap: anywhere，
+      注入片段一律 max-width: 100%（含 [data-layer] 与 svg/img/table/pre）。
+    · 脚本：按「可见宽度」= min(clientWidth, innerWidth, visualViewport.width)
+      写入 --fb-vw 并给根节点打 is-compact(≤900) / is-phone(≤560) 类，
+      媒体查询失效（布局视口比窗口宽）时仍能收成单列；
+      另外把没被收进板层的注入片段就地夹住，并兜底扫描超宽节点。
+-->
+<style>
+  :root {
+    --bg: #0b1120;
+    --bg-soft: #111a2e;
+    --card: #131d33;
+    --card-2: #18243d;
+    --line: rgba(148, 163, 184, 0.20);
+    --line-strong: rgba(148, 163, 184, 0.34);
+    --text: #e8eef8;
+    --muted: #9aa7bd;
+    --accent: #34d399;
+    --accent-2: #38bdf8;
+    --warn: #fbbf24;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; overflow-x: hidden; background: #0b1120; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", -apple-system,
+      BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: linear-gradient(180deg, #0b1120 0%, #0d1424 60%, #0a0f1c 100%);
+    color: var(--text);
+    line-height: 1.6;
+    min-height: 100vh;
+    overflow-x: hidden;
+    padding-bottom: 40px;
+    /* --fb-vw 由脚本按「可见宽度」写入；未写入时退化为 100% */
+    width: 100%;
+    max-width: var(--fb-vw, 100%);
+    margin-left: auto;
+    margin-right: auto;
+    overflow-wrap: anywhere;
+  }
+  button { font-family: inherit; }
+  .mono { font-family: Consolas, "JetBrains Mono", "Courier New", monospace; }
+  [hidden] { display: none !important; }
+
+  /* ---------- 页头 ---------- */
+  .topbar {
+    position: sticky; top: 0; z-index: 40;
+    background: rgba(11, 17, 32, 0.92);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 20px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand-logo {
+    width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
+    background: linear-gradient(135deg, #10b981, #2563eb);
+    color: #fff; font-weight: 800; font-size: 13px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .brand-text { min-width: 0; }
+  .brand-title {
+    font-size: 16px; font-weight: 800; letter-spacing: 0.2px;
+    overflow-wrap: anywhere;
+  }
+  .brand-sub {
+    font-size: 12px; color: var(--muted); margin-top: 1px;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  }
+  .pill {
+    border: 1px solid var(--line-strong); border-radius: 999px;
+    padding: 1px 9px; font-size: 11.5px; color: #cfe3ff;
+    background: rgba(56, 189, 248, 0.10);
+  }
+
+  .container {
+    max-width: min(1180px, 100%); width: 100%;
+    margin: 18px auto 0; padding: 0 18px;
+    display: flex; flex-direction: column; gap: 18px;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 18px 20px;
+  }
+  .card-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  .card-title { font-size: 17px; font-weight: 800; }
+  .tag {
+    font-size: 11.5px; font-weight: 700; padding: 2px 10px; border-radius: 999px;
+    color: #a7f3d0; background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+  }
+  .hint { font-size: 13px; color: var(--muted); }
+
+  /* ---------- 三步导览 ---------- */
+  .tour { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .tour-step {
+    display: flex; align-items: flex-start; gap: 10px; text-align: left;
+    background: var(--card-2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 13px;
+    padding: 12px 14px; cursor: pointer;
+    transition: border-color 0.18s, background 0.18s;
+  }
+  .tour-step:hover { border-color: var(--accent-2); }
+  .tour-step.is-active {
+    background: rgba(16, 185, 129, 0.16); border-color: var(--accent);
+  }
+  .tour-num { font-size: 22px; line-height: 1.15; flex-shrink: 0; }
+  .tour-body strong { display: block; font-size: 16px; font-weight: 800; }
+  .tour-body small { display: block; margin-top: 3px; font-size: 13px; color: #cbd5e1; }
+
+  .tour-status {
+    margin-top: 12px; font-size: 14px; color: #e2e8f0;
+    background: var(--bg-soft); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px 13px;
+  }
+
+  /* ---------- 3D 视口 ---------- */
+  .viewport {
+    position: relative; margin-top: 14px;
+    height: clamp(360px, 64vh, 560px); border-radius: 14px;
+    background:
+      radial-gradient(circle at 50% 42%, rgba(37, 99, 235, 0.18), rgba(11, 17, 32, 0.96) 70%),
+      linear-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+    background-size: 100% 100%, 26px 26px, 26px 26px;
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    perspective: 1500px;
+    cursor: grab; user-select: none; -webkit-user-select: none;
+    touch-action: none;
+  }
+  .viewport.is-dragging { cursor: grabbing; }
+  .viewport-tip {
+    position: absolute; top: 10px; left: 12px; right: 12px; z-index: 6;
+    font-size: 12px; color: #cbd5e1; pointer-events: none;
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  }
+  .viewport-tip span {
+    background: rgba(11, 17, 32, 0.82); border: 1px solid var(--line);
+    border-radius: 999px; padding: 3px 10px;
+  }
+  .viewport-tools {
+    position: absolute; right: 10px; bottom: 10px; z-index: 6;
+    display: flex; gap: 6px;
+  }
+  .mini-btn {
+    background: rgba(11, 17, 32, 0.88); color: #e2e8f0;
+    border: 1px solid var(--line-strong); border-radius: 9px;
+    padding: 5px 10px; font-size: 12px; font-weight: 700; cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .mini-btn:hover { border-color: var(--accent-2); background: rgba(37, 99, 235, 0.28); }
+
+  .scene {
+    position: relative; width: 520px; height: 360px;
+    transform-style: preserve-3d;
+    transition: transform 0.14s ease-out;
+  }
+  .layer-plate {
+    position: absolute; inset: 0;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    transform-style: preserve-3d;
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s,
+      border-color 0.22s, box-shadow 0.22s;
+    cursor: pointer;
+  }
+  .layer-plate:hover { border-color: rgba(56, 189, 248, 0.7); }
+  .layer-plate.is-focus {
+    border: 2px solid var(--accent);
+    box-shadow: 0 0 28px rgba(16, 185, 129, 0.38);
+  }
+  .layer-plate.is-dim { opacity: 0.16; }
+  .layer-plate.is-hidden { display: none; }
+  .plate-tag {
+    position: absolute; left: -6px; top: 8px; transform: translateX(-100%);
+    white-space: nowrap; font-size: 11px; font-weight: 700; color: #e2e8f0;
+    background: rgba(11, 17, 32, 0.9); border: 1px solid var(--line-strong);
+    border-radius: 6px; padding: 2px 8px; pointer-events: none;
+  }
+  .plate-num { color: var(--accent); margin-right: 4px; }
+  .plate-empty {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 12px; color: var(--muted); text-align: center; padding: 0 16px;
+  }
+  /* 板图永远按板层盒子走：即使注入片段自带 width/height 属性或行内 style 也不能撑破 */
+  .pcb-layer-svg {
+    width: 100% !important; height: 100% !important;
+    max-width: 100% !important; max-height: 100% !important;
+    display: block; overflow: visible;
+  }
+
+  @keyframes sigPulse {
+    0%, 100% { filter: drop-shadow(0 0 2px #fde047) drop-shadow(0 0 4px #10b981); }
+    50% { filter: drop-shadow(0 0 6px #fde047) drop-shadow(0 0 10px #34d399); }
+  }
+  .user-signature-group, .sig-hot { animation: sigPulse 2.4s ease-in-out infinite; }
+
+  /* ---------- 签名与事实 ---------- */
+  .facts {
+    margin-top: 14px; display: grid; gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+  .fact {
+    background: var(--bg-soft); border: 1px solid var(--line);
+    border-radius: 12px; padding: 11px 13px;
+  }
+  .fact-label { font-size: 11.5px; color: var(--muted); font-weight: 700; }
+  .fact-value { font-size: 14.5px; font-weight: 700; margin-top: 2px; overflow-wrap: anywhere; }
+  .fact-note {
+    background: rgba(251, 191, 36, 0.10);
+    border: 1px solid rgba(251, 191, 36, 0.34);
+    color: #fde68a;
+  }
+  .sig-callout {
+    margin-top: 12px; background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(37, 99, 235, 0.10));
+    border: 1px solid rgba(52, 211, 153, 0.38); border-radius: 13px; padding: 13px 15px;
+  }
+  .sig-callout-title { font-size: 14.5px; font-weight: 800; color: #a7f3d0; margin-bottom: 4px; }
+  .sig-callout-body { font-size: 14px; overflow-wrap: anywhere; }
+
+  .qq-box {
+    margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px;
+    border: 1px dashed var(--line-strong); border-radius: 13px; padding: 11px 13px;
+  }
+  .qq-title { font-size: 13px; font-weight: 700; color: #bae6fd; }
+  .qq-link {
+    font-size: 13px; font-weight: 700; color: #a7f3d0;
+    border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 999px; padding: 4px 12px;
+    text-decoration: none;
+  }
+  .qq-link:hover { background: rgba(16, 185, 129, 0.16); }
+  .qq-number {
+    font-size: 13px; color: var(--text); background: var(--bg-soft);
+    border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px;
+  }
+  .qq-source { font-size: 12px; color: var(--muted); }
+
+  /* ---------- 进阶区 ---------- */
+  details.advanced {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 4px 18px;
+  }
+  details.advanced > summary {
+    cursor: pointer; padding: 12px 2px; font-size: 15px; font-weight: 800;
+    color: #bae6fd; list-style: none;
+  }
+  details.advanced > summary::-webkit-details-marker { display: none; }
+  details.advanced > summary::before { content: "＋ "; color: var(--accent); }
+  details.advanced[open] > summary::before { content: "－ "; }
+  .adv-grid {
+    display: grid; grid-template-columns: 320px minmax(0, 1fr);
+    gap: 16px; padding: 6px 0 16px; align-items: start;
+  }
+  .box {
+    background: var(--card-2); border: 1px solid var(--line);
+    border-radius: 13px; padding: 12px 14px;
+  }
+  .box + .box { margin-top: 12px; }
+  .box-title {
+    font-size: 12.5px; font-weight: 700; color: #cbd5e1; margin-bottom: 8px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .layer-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .layer-row {
+    display: flex; align-items: center; gap: 9px;
+    background: var(--bg-soft); border: 1px solid transparent;
+    border-radius: 10px; padding: 7px 9px;
+  }
+  .layer-row.is-active { border-color: var(--accent); background: rgba(16, 185, 129, 0.13); }
+  .layer-row.is-off { opacity: 0.55; }
+  .layer-vis { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
+  .layer-dot {
+    width: 22px; height: 22px; border-radius: 7px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11.5px; font-weight: 800; color: #0f172a;
+  }
+  .layer-name {
+    background: none; border: none; color: inherit; text-align: left;
+    cursor: pointer; min-width: 0; flex: 1; padding: 0;
+  }
+  .layer-name-main { display: block; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+  .layer-name-sub { display: block; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+
+  .slider-row { margin-top: 10px; }
+  .slider-row:first-of-type { margin-top: 0; }
+  .slider-label {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12.5px; font-weight: 700; color: #cbd5e1; margin-bottom: 5px;
+  }
+  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+  .preset-row { display: flex; flex-wrap: wrap; gap: 7px; }
+
+  .sci-title { font-size: 13.5px; font-weight: 800; color: #a7f3d0; }
+  .sci-stats { font-size: 12px; color: #bae6fd; font-weight: 700; margin: 4px 0 6px; overflow-wrap: anywhere; }
+  .sci-desc { font-size: 13px; color: #e2e8f0; }
+
+  /* ---------- 板外提醒 ---------- */
+  .rem-grid {
+    display: grid; gap: 11px;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  }
+  .rem {
+    display: flex; gap: 10px; align-items: flex-start;
+    background: var(--card-2); border: 1px solid var(--line);
+    border-radius: 12px; padding: 11px 13px;
+  }
+  .rem-icon { font-size: 19px; line-height: 1.2; flex-shrink: 0; }
+  .rem-title { font-size: 13.5px; font-weight: 800; margin-bottom: 2px; }
+  .rem-detail { font-size: 12.5px; color: #cbd5e1; }
+
+  /* ---------- BOM ---------- */
+  .bom-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    border-radius: 11px; padding: 9px 16px; font-size: 13.5px; font-weight: 700;
+    border: 1px solid transparent; cursor: pointer; text-decoration: none;
+  }
+  .btn-main {
+    background: linear-gradient(135deg, #10b981, #059669); color: #fff;
+    box-shadow: 0 6px 16px rgba(16, 185, 129, 0.22);
+  }
+  .btn-main:hover { filter: brightness(1.07); }
+  .btn-ghost { background: var(--card-2); color: var(--text); border-color: var(--line-strong); }
+  .btn-ghost:hover { border-color: var(--accent-2); }
+  .bom-meta { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .bom-status { font-size: 12.5px; color: #a7f3d0; min-height: 18px; margin-top: 8px; }
+
+  .foot {
+    max-width: min(1180px, 100%); width: 100%;
+    margin: 16px auto 0; padding: 0 18px;
+    font-size: 12px; color: var(--muted);
+  }
+
+  /* ---------- 防溢出护栏（与媒体查询互补，任何注入内容都不能撑宽页面） ---------- */
+  .topbar, .container, .card, .foot, .tour, .tour-step, .tour-body,
+  .adv-grid, .adv-grid > *, .box, .layer-list, .layer-row, .layer-name,
+  .rem, .fact, .bom-row, .bom-row > *, .qq-box, .qq-box > *,
+  .brand, .brand-text, .sig-callout, .viewport { min-width: 0; }
+  .container > *, .card > * { max-width: 100%; }
+  .viewport, .scene, .layer-plate { max-width: 100%; }
+  .viewport-tip span, .pill, .qq-link, .qq-number, .layer-dot { max-width: 100%; }
+  .bom-status, .sci-stats, .sci-desc, .rem-detail, .hint { overflow-wrap: anywhere; }
+  .tour-step, .layer-name, .btn { overflow-wrap: anywhere; }
+  /* 脚本没跑起来时的纯 CSS 兜底：注入片段与任何媒体元素都不许超出父级 */
+  body > *, main > * { max-width: 100%; }
+  [data-layer] { max-width: 100% !important; }
+  svg, img, table, pre, canvas, video { max-width: 100%; }
+
+  /* ---------- 窄屏：879px 容器与手机 ---------- */
+  @media (max-width: 980px) {
+    .adv-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 900px) {
+    .topbar { padding: 10px 14px; }
+    .container { padding: 0 12px; margin-top: 14px; gap: 14px; }
+    .card { padding: 15px 14px; }
+    .tour { grid-template-columns: 1fr; }
+    .viewport { height: clamp(340px, 60vh, 500px); }
+    .plate-tag { display: none; }
+    .card-title { font-size: 16px; }
+  }
+  @media (max-width: 560px) {
+    .brand-title { font-size: 15px; }
+    .viewport { height: clamp(300px, 54vh, 420px); }
+    .viewport-tip { font-size: 11px; }
+    .tour-body strong { font-size: 15px; }
+    .fact-value { font-size: 13.5px; }
+    .btn { width: 100%; }
+    .bom-row { align-items: stretch; }
+  }
+
+  /* 脚本按「可见宽度」写的类：布局视口比窗口宽（缩放/WebView）时，媒体查询不会触发，这里兜底 */
+  .is-compact .adv-grid { grid-template-columns: 1fr; }
+  .is-compact .topbar { padding: 10px 14px; }
+  .is-compact .container { padding: 0 12px; margin-top: 14px; gap: 14px; }
+  .is-compact .card { padding: 15px 14px; }
+  .is-compact .tour { grid-template-columns: 1fr; }
+  .is-compact .viewport { height: clamp(340px, 60vh, 500px); }
+  .is-compact .plate-tag { display: none; }
+  .is-compact .card-title { font-size: 16px; }
+  .is-phone .brand-title { font-size: 15px; }
+  .is-phone .viewport { height: clamp(300px, 54vh, 420px); }
+  .is-phone .viewport-tip { font-size: 11px; }
+  .is-phone .tour-body strong { font-size: 15px; }
+  .is-phone .fact-value { font-size: 13.5px; }
+  .is-phone .btn { width: 100%; }
+  .is-phone .bom-row { align-items: stretch; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scene, .layer-plate { transition: none; }
+    .user-signature-group, .sig-hot { animation: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo">1st</div>
+    <div class="brand-text">
+      <div class="brand-title">一板成真 FirstBoard · <span id="project-name">—</span></div>
+      <div class="brand-sub">
+        <span class="pill" id="pill-format">源格式：—</span>
+        <span class="pill" id="pill-size">真实板尺寸：—</span>
+        <span class="pill">本地离线 · 不联网</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+
+  <!-- ========== 三步导览 + 3D 视口 ========== -->
+  <section class="card" id="tour-card">
+    <div class="card-head">
+      <div class="card-title">你的第一块板：先看整体，再拆开，最后找签名</div>
+      <span class="tag">三步看懂</span>
+    </div>
+
+    <div class="tour" role="group" aria-label="三步导览">
+      <button type="button" class="tour-step is-active" id="tour-step-1" data-step="1">
+        <span class="tour-num">①</span>
+        <span class="tour-body"><strong>看整体</strong><small>板子合在一起的样子，就是你拿到手时看到的。</small></span>
+      </button>
+      <button type="button" class="tour-step" id="tour-step-2" data-step="2">
+        <span class="tour-num">②</span>
+        <span class="tour-body"><strong>拆开看看</strong><small>像掰开三明治一样把 7 层拉开，看看里面藏了什么。</small></span>
+      </button>
+      <button type="button" class="tour-step" id="tour-step-3" data-step="3">
+        <span class="tour-num">③</span>
+        <span class="tour-body"><strong>找到我的签名</strong><small>翻到印着你名字的那一面，看清它落在哪里。</small></span>
+      </button>
+    </div>
+
+    <div class="tour-status" id="tour-status">现在看到的是整块板子。按住拖一拖可以转着看，滚轮可以放大缩小。</div>
+
+    <div class="viewport" id="viewport">
+      <div class="viewport-tip">
+        <span>拖拽旋转</span><span>滚轮缩放</span><span>点板层单独聚焦</span>
+      </div>
+
+      <div class="scene" id="scene-3d">
+        <!--__FIRSTBOARD_LAYERS__-->
+      </div>
+
+      <div class="viewport-tools">
+        <button type="button" class="mini-btn" id="btn-zoom-in" aria-label="放大">＋</button>
+        <button type="button" class="mini-btn" id="btn-zoom-out" aria-label="缩小">－</button>
+        <button type="button" class="mini-btn" id="btn-reset">复位</button>
+      </div>
+    </div>
+
+    <div class="facts">
+      <div class="fact">
+        <div class="fact-label">真实板尺寸</div>
+        <div class="fact-value" id="fact-size">—</div>
+      </div>
+      <div class="fact">
+        <div class="fact-label">签名面</div>
+        <div class="fact-value" id="fact-side">—</div>
+      </div>
+      <div class="fact fact-note">
+        <div class="fact-label">说明</div>
+        <div class="fact-value" id="fact-note">几何预检仅供参考，不阻断导出</div>
+      </div>
+    </div>
+
+    <div class="sig-callout">
+      <div class="sig-callout-title">你的签名</div>
+      <div class="sig-callout-body" id="sig-callout-text">点上面的「③ 找到我的签名」，我带你翻过去看它印在哪一面。</div>
+    </div>
+
+    <div class="qq-box" id="qq-box" hidden></div>
+  </section>
+
+  <!-- ========== 进阶区 ========== -->
+  <details class="advanced" id="advanced">
+    <summary>进阶操作：合拢 / 爆炸 / 翻转 / 聚焦 · 7 层显隐</summary>
+
+    <div class="adv-grid">
+      <div>
+        <div class="box">
+          <div class="box-title"><span>7 层显隐与聚焦</span><span class="hint">勾选=显示，点击名称=聚焦</span></div>
+          <ul class="layer-list" id="layer-list">
+            <li class="layer-row" data-layer="top_silk">
+              <input type="checkbox" class="layer-vis" data-layer="top_silk" checked aria-label="显示顶层丝印层" />
+              <span class="layer-dot" style="background:#f8fafc">1</span>
+              <button type="button" class="layer-name" data-layer="top_silk">
+                <span class="layer-name-main">顶层丝印层</span>
+                <span class="layer-name-sub">不导电白油墨 · 签名层</span>
+              </button>
+            </li>
+            <li class="layer-row" data-layer="top_mask">
+              <input type="checkbox" class="layer-vis" data-layer="top_mask" checked aria-label="显示顶层阻焊层" />
+              <span class="layer-dot" style="background:#22c55e">2</span>
+              <button type="button" class="layer-name" data-layer="top_mask">
+                <span class="layer-name-main">顶层阻焊层</span>
+                <span class="layer-name-sub">绝缘保护漆 · 仅焊盘开窗</span>
+              </button>
+            </li>
+            <li class="layer-row" data-layer="top_copper">
+              <input type="checkbox" class="layer-vis" data-layer="top_copper" checked aria-label="显示顶层铜箔层" />
+              <span class="layer-dot" style="background:#f59e0b">3</span>
+              <button type="button" class="layer-name" data-layer="top_copper">
+                <span class="layer-name-main">顶层铜箔层</span>
+                <span class="layer-name-sub">导电 · 走线与焊盘</span>
+              </button>
+            </li>
+            <li class="layer-row" data-layer="fr4_core">
+              <input type="checkbox" class="layer-vis" data-layer="fr4_core" checked aria-label="显示 FR-4 芯板" />
+              <span class="layer-dot" style="background:#d97706">4</span>
+              <button type="button" class="layer-name" data-layer="fr4_core">
+                <span class="layer-name-main">FR-4 玻纤芯板</span>
+                <span class="layer-name-sub">绝缘骨架 · 板框与钻孔</span>
+              </button>
+            </li>
+            <li class="layer-row" data-layer="bottom_copper">
+              <input type="checkbox" class="layer-vis" data-layer="bottom_copper" checked aria-label="显示底层铜箔层" />
+              <span class="layer-dot" style="background:#eab308">5</span>
+              <button type="button" class="layer-name" data-layer="bottom_copper">
+                <span class="layer-name-main">底层铜箔层</span>
+                <span class="layer-name-sub">导电 · 背面走线与覆铜</span>
+              </button>
+            </li>
+            <li class="layer-row" data-layer="bottom_mask">
+              <input type="checkbox" class="layer-vis" data-layer="bottom_mask" checked aria-label="显示底层阻焊层" />
+              <span class="layer-dot" style="background:#16a34a">6</span>
+              <button type="button" class="layer-name" data-layer="bottom_mask">
+                <span class="layer-name-main">底层阻焊层</span>
+                <span class="layer-name-sub">背面绝缘保护漆</span>
+              </button>
+            </li>
+            <li class="layer-row" data-layer="bottom_silk">
+              <input type="checkbox" class="layer-vis" data-layer="bottom_silk" checked aria-label="显示底层丝印层" />
+              <span class="layer-dot" style="background:#e2e8f0">7</span>
+              <button type="button" class="layer-name" data-layer="bottom_silk">
+                <span class="layer-name-main">底层丝印层</span>
+                <span class="layer-name-sub">背面说明文字 · 镜像</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <div>
+        <div class="box">
+          <div class="box-title"><span>一键动作</span></div>
+          <div class="preset-row">
+            <button type="button" class="mini-btn" data-preset="collapse">合拢</button>
+            <button type="button" class="mini-btn" data-preset="explode">爆炸</button>
+            <button type="button" class="mini-btn" data-preset="flip">翻转</button>
+            <button type="button" class="mini-btn" data-preset="focus">聚焦签名层</button>
+            <button type="button" class="mini-btn" data-preset="front">正面俯视</button>
+            <button type="button" class="mini-btn" data-preset="back">背面仰视</button>
+            <button type="button" class="mini-btn" data-preset="side">侧面剖视</button>
+            <button type="button" class="mini-btn" data-preset="all">显示全部 7 层</button>
+          </div>
+        </div>
+
+        <div class="box">
+          <div class="box-title"><span>合拢 / 爆炸间距</span><span class="mono" id="lbl-gap">0 px</span></div>
+          <div class="slider-row">
+            <input type="range" id="slider-gap" min="0" max="80" step="1" value="0" aria-label="爆炸间距" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label"><span>俯仰角 X</span><span class="mono" id="lbl-rx">56°</span></div>
+            <input type="range" id="slider-rx" min="0" max="180" step="1" value="56" aria-label="俯仰角" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label"><span>旋转角 Z</span><span class="mono" id="lbl-rz">-28°</span></div>
+            <input type="range" id="slider-rz" min="-180" max="180" step="1" value="-28" aria-label="旋转角" />
+          </div>
+        </div>
+
+        <div class="box">
+          <div class="sci-title" id="sci-title">全板 7 层叠层</div>
+          <div class="sci-stats" id="sci-stats">拖动间距滑块，像做 CT 一样把板子从上到下拉开。</div>
+          <div class="sci-desc" id="sci-desc">最外两层是丝印白字，往里是阻焊保护漆，再往里才是真正通电的铜箔，最中间是绝缘的 FR-4 芯板。</div>
+        </div>
+      </div>
+    </div>
+  </details>
+
+  <!-- ========== 板外提醒 ========== -->
+  <section class="card" id="reminders">
+    <div class="card-head">
+      <div class="card-title">别忘了这些：板子以外还要准备的东西</div>
+      <span class="tag">防漏买</span>
+    </div>
+    <p class="hint">很多新手第一次打板只买了清单里的元件，结果板子焊好却发现缺线材、没刷固件点不亮——下面这些先备齐。</p>
+    <div class="rem-grid" style="margin-top:12px;">
+      <div class="rem">
+        <div class="rem-icon">🔌</div>
+        <div>
+          <div class="rem-title">供电与线材</div>
+          <div class="rem-detail">确认板子需要的电压电流，备好对应电源、USB 线、排针和杜邦线。</div>
+        </div>
+      </div>
+      <div class="rem">
+        <div class="rem-icon">🧰</div>
+        <div>
+          <div class="rem-title">焊接工具</div>
+          <div class="rem-detail">电烙铁、焊锡丝、助焊剂、镊子、斜口钳；贴片元件还需要吸锡带或热风枪。</div>
+        </div>
+      </div>
+      <div class="rem">
+        <div class="rem-icon">💾</div>
+        <div>
+          <div class="rem-title">固件与烧录器</div>
+          <div class="rem-detail">主控芯片通常要烧录固件才能工作，先确认下载器（USB 转串口 / SWD / 专用烧录器）。</div>
+        </div>
+      </div>
+      <div class="rem">
+        <div class="rem-icon">🔩</div>
+        <div>
+          <div class="rem-title">结构件与外壳</div>
+          <div class="rem-detail">螺丝、铜柱、螺母、外壳或亚克力板按板框尺寸准备，先量好孔距。</div>
+        </div>
+      </div>
+      <div class="rem">
+        <div class="rem-icon">📐</div>
+        <div>
+          <div class="rem-title">板外配件</div>
+          <div class="rem-detail">传感器、屏幕、电机、电池等不在板上清单里的配件，按实际玩法另行准备。</div>
+        </div>
+      </div>
+      <div class="rem">
+        <div class="rem-icon">🧪</div>
+        <div>
+          <div class="rem-title">上电前检查</div>
+          <div class="rem-detail">先目检有没有连锡、虚焊，再测电源与地是否短路，确认无误再上电。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== BOM 下载 ========== -->
+  <section class="card" id="bom">
+    <div class="card-head">
+      <div class="card-title">BOM 清单下载</div>
+      <span class="tag">本地文件</span>
+    </div>
+    <div class="bom-row">
+      <button type="button" class="btn btn-main" id="btn-bom">下载 BOM CSV</button>
+      <button type="button" class="btn btn-ghost" id="btn-bom-open">查看 BOM 内容</button>
+      <span class="bom-meta" id="bom-meta">—</span>
+    </div>
+    <div class="bom-status" id="bom-status"></div>
+    <p class="hint" style="margin-top:8px;">本页只做本地查看与下载：不连接 EDA 软件，不触发任何购买或提交动作，也不发起任何网络请求。</p>
+  </section>
+
+</main>
+
+<div class="foot">
+  一板成真 FirstBoard · 独立 3D 分层工作台 · 零外部依赖 · 离线可用
+</div>
+
+<script>
+const FB_CONFIG = /*__FIRSTBOARD_CONFIG__*/;
+
+(function () {
+  "use strict";
+
+  /* ---------------- 配置读取（同时兼容 camelCase 与 snake_case） ---------------- */
+  var CFG = (typeof FB_CONFIG === "object" && FB_CONFIG) ? FB_CONFIG : {};
+
+  function pick(obj, camel, snake, fallback) {
+    if (!obj || typeof obj !== "object") return fallback;
+    if (obj[camel] !== undefined && obj[camel] !== null) return obj[camel];
+    if (snake && obj[snake] !== undefined && obj[snake] !== null) return obj[snake];
+    return fallback;
+  }
+  function toNum(v) {
+    if (typeof v === "number" && isFinite(v)) return v;
+    if (typeof v === "string" && v.trim() !== "") {
+      var n = Number(v);
+      if (isFinite(n)) return n;
+    }
+    return null;
+  }
+  function fmtMm(v) {
+    var n = toNum(v);
+    return n === null ? "—" : n.toFixed(2);
+  }
+  function byId(id) { return document.getElementById(id); }
+  function setText(id, text) {
+    var el = byId(id);
+    if (el) el.textContent = String(text);
+  }
+
+  var projectName = pick(CFG, "projectName", "project_name", "");
+  var sourceFormat = pick(CFG, "sourceFormat", "source_format", "");
+  var widthMm = toNum(pick(CFG, "widthMm", "width_mm", null));
+  var heightMm = toNum(pick(CFG, "heightMm", "height_mm", null));
+  var sig = pick(CFG, "signature", "signature", {}) || {};
+  var sigText = String(pick(sig, "text", "text", "") || "");
+  var sigSideRaw = String(pick(sig, "side", "side", "top") || "top").toLowerCase();
+  var sigSide = (sigSideRaw === "bottom" || sigSideRaw === "back") ? "bottom" : "top";
+  var sigXMm = toNum(pick(sig, "xMm", "x_mm", null));
+  var sigYMm = toNum(pick(sig, "yMm", "y_mm", null));
+
+  /* ---------------- 可见宽度护栏 ----------------
+     布局视口（媒体查询依据）可能比实际可见宽度宽：浏览器缩放、WebView 固定布局宽度、
+     宿主窗口小于布局视口等。此时媒体查询不会触发，页面会按 1180px 排版并溢出窗口。
+     这里取 innerWidth / clientWidth / visualViewport 的最小值作为真实可见宽度，
+     写进 --fb-vw 并给根节点打 is-compact / is-phone 类，让排版跟着可见宽度走。 */
+  function visibleWidth() {
+    var docW = (document.documentElement && document.documentElement.clientWidth) || 0;
+    var winW = window.innerWidth || 0;
+    var w = docW || winW;
+    var vv = window.visualViewport;
+    /* 只在未捏合缩放时采信 visualViewport：捏合缩放是用户主动放大，不能据此收窄页面 */
+    if (vv && vv.width && (!vv.scale || Math.abs(vv.scale - 1) < 0.02)) {
+      w = Math.min(w || Math.round(vv.width), Math.round(vv.width));
+    }
+    return w > 0 ? Math.round(w) : 0;
+  }
+
+  function applyViewportGuard() {
+    var w = visibleWidth();
+    var root = document.documentElement;
+    if (w > 0) root.style.setProperty("--fb-vw", w + "px");
+    root.classList.toggle("is-compact", w > 0 && w <= 900);
+    root.classList.toggle("is-phone", w > 0 && w <= 560);
+    return w;
+  }
+
+  /* ---------------- 7 层定义 ---------------- */
+  var LAYERS = [
+    { key: "top_silk", index: 1, name: "顶层丝印层", badge: "不导电白油墨 · 签名层", conductive: false,
+      science: "最外层的白色图案：不导电的树脂油墨，印在阻焊保护漆上面，签名就落在这一层的空白处。" },
+    { key: "top_mask", index: 2, name: "顶层阻焊层", badge: "绝缘保护漆 · 仅焊盘开窗", conductive: false,
+      science: "俗称绿油的绝缘保护漆，盖住铜线防氧化、防连锡，只在焊盘位置开窗露出铜。" },
+    { key: "top_copper", index: 3, name: "顶层铜箔层", badge: "导电 · 走线与焊盘", conductive: true,
+      science: "真正通电的一层：铜蚀刻出的走线与焊盘，电流沿着它在各个元件之间流动。" },
+    { key: "fr4_core", index: 4, name: "FR-4 玻纤芯板", badge: "绝缘骨架 · 板框与钻孔", conductive: false,
+      science: "电路板的骨架：玻璃纤维布浸环氧树脂压制而成，绝缘耐热，把上下两层铜彻底隔开。" },
+    { key: "bottom_copper", index: 5, name: "底层铜箔层", badge: "导电 · 背面走线与覆铜", conductive: true,
+      science: "背面的导电铜层：正面走线绕不过去时，信号通过过孔换到这一面，大片铜皮通常是 GND。" },
+    { key: "bottom_mask", index: 6, name: "底层阻焊层", badge: "背面绝缘保护漆", conductive: false,
+      science: "背面的绝缘保护漆，板子放在桌面上时背面铜线不会碰到金属异物造成短路。" },
+    { key: "bottom_silk", index: 7, name: "底层丝印层", badge: "背面说明文字 · 镜像", conductive: false,
+      science: "印在背面的白色说明文字：从正面看是左右镜像的，把板子翻过来就是正的。" }
+  ];
+  var LAYER_BY_KEY = {};
+  LAYERS.forEach(function (l) { LAYER_BY_KEY[l.key] = l; });
+
+  /* 运行时层元数据（Rust 可注入 layers：对象映射或数组均可） */
+  var layerMeta = {};
+  (function readLayerMeta() {
+    var raw = pick(CFG, "layers", "layers", null);
+    if (!raw) return;
+    if (Array.isArray(raw)) {
+      raw.forEach(function (item) {
+        if (!item || typeof item !== "object") return;
+        var k = String(pick(item, "key", "key", "") || "");
+        if (k) layerMeta[k] = item;
+      });
+      return;
+    }
+    if (typeof raw === "object") {
+      Object.keys(raw).forEach(function (k) {
+        var item = raw[k];
+        if (item && typeof item === "object") layerMeta[k] = item;
+      });
+    }
+  })();
+
+  /* ---------------- 状态 ---------------- */
+  var state = {
+    gap: 0,
+    rx: 56,
+    rz: -28,
+    zoomFactor: 1,
+    focus: "all",
+    visible: {}
+  };
+  LAYERS.forEach(function (l) { state.visible[l.key] = true; });
+
+  var MIN_SEP = 1.2; /* 合拢时保留极小层间距，保证 3D 深度排序稳定 */
+  var PERSPECTIVE = 1500; /* 与 CSS .viewport 的 perspective 保持一致 */
+  var PLATE_MAX_W = 520;
+  var PLATE_MAX_H = 440;
+
+  var viewport = byId("viewport");
+  var scene = byId("scene-3d");
+  var plates = []; /* { key, index, el } */
+  var plateW = PLATE_MAX_W;
+  var plateH = 360;
+
+  /* ---------------- 构建 3D 板层（只移动节点，不注入 HTML） ---------------- */
+  var OWN_LAYER_CLASSES = ["layer-plate", "layer-row", "layer-vis", "layer-name"];
+
+  function isOwnLayerNode(node) {
+    if (!node || !node.classList) return false;
+    for (var i = 0; i < OWN_LAYER_CLASSES.length; i++) {
+      if (node.classList.contains(OWN_LAYER_CLASSES[i])) return true;
+    }
+    return false;
+  }
+
+  /* 收集注入的图层片段：data-layer 可能写在 <svg> 上，也可能写在包着 svg 的容器上 */
+  function collectInjectedSvgs() {
+    var found = {};
+    var nodes = document.querySelectorAll("svg[data-layer], [data-layer]");
+    Array.prototype.forEach.call(nodes, function (node) {
+      if (isOwnLayerNode(node)) return;
+      var k = node.getAttribute("data-layer");
+      if (!k || found[k]) return;
+      var tag = node.tagName ? node.tagName.toLowerCase() : "";
+      var target = null;
+      if (tag === "svg") {
+        target = node;
+      } else if (node.querySelector) {
+        target = node.querySelector("svg");
+      }
+      if (!target && node.parentNode && node.parentNode.tagName &&
+          node.parentNode.tagName.toLowerCase() === "svg") {
+        target = node.parentNode;
+      }
+      if (target) found[k] = target;
+    });
+    return found;
+  }
+
+  /* 兜底：没被收进板层的注入片段留在文档流里会撑宽页面，这里就地夹住 */
+  function clampStrayLayerNodes() {
+    var nodes = document.querySelectorAll("[data-layer]");
+    Array.prototype.forEach.call(nodes, function (node) {
+      if (isOwnLayerNode(node)) return;
+      if (node.closest && node.closest(".layer-plate")) return;
+      var tag = node.tagName ? node.tagName.toLowerCase() : "";
+      if (tag === "svg") {
+        node.style.width = "100%";
+        node.style.height = "auto";
+      }
+      node.style.maxWidth = "100%";
+      node.style.overflow = "hidden";
+    });
+  }
+
+  /* 兜底：仍检测到横向溢出时，把 3D 视口之外的超宽节点夹回可见宽度内 */
+  function enforceNoOverflow() {
+    var vw = visibleWidth();
+    if (!vw) return false;
+    if (document.documentElement.scrollWidth <= vw + 1) return false;
+    if (!document.body) return false;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: function (el) {
+        if (el.classList && (el.classList.contains("viewport") || el.classList.contains("layer-plate"))) {
+          return NodeFilter.FILTER_REJECT; /* 3D 视口内部有 overflow:hidden，不必处理 */
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var el;
+    var guard = 0;
+    while ((el = walker.nextNode()) && guard < 500) {
+      guard++;
+      var rect = el.getBoundingClientRect();
+      if (rect.width > vw + 1 || rect.right > vw + 1) {
+        el.style.maxWidth = "100%";
+        el.style.overflowX = "hidden";
+        if (el.tagName && el.tagName.toLowerCase() === "svg") {
+          el.style.width = "100%";
+          el.style.height = "auto";
+        }
+      }
+    }
+    return true;
+  }
+
+  function measureAspect(svgs) {
+    var order = ["fr4_core", "top_silk", "top_copper", "bottom_copper", "top_mask", "bottom_mask", "bottom_silk"];
+    for (var i = 0; i < order.length; i++) {
+      var svg = svgs[order[i]];
+      if (!svg) continue;
+      var vb = svg.getAttribute("viewBox");
+      if (!vb) continue;
+      var parts = vb.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && isFinite(parts[2]) && isFinite(parts[3]) && parts[2] > 0 && parts[3] > 0) {
+        return parts[2] / parts[3];
+      }
+    }
+    if (widthMm && heightMm && widthMm > 0 && heightMm > 0) return widthMm / heightMm;
+    return 1.4;
+  }
+
+  function buildPlates() {
+    var svgs = collectInjectedSvgs();
+    var aspect = measureAspect(svgs);
+
+    plateW = PLATE_MAX_W;
+    plateH = Math.round(PLATE_MAX_W / aspect);
+    if (plateH > PLATE_MAX_H) {
+      plateH = PLATE_MAX_H;
+      plateW = Math.round(PLATE_MAX_H * aspect);
+    }
+    plateW = Math.max(180, plateW);
+    plateH = Math.max(120, plateH);
+    scene.style.width = plateW + "px";
+    scene.style.height = plateH + "px";
+
+    /* 把占位符注入的原始节点先挪进片段，避免与新建板层混杂 */
+    var stash = document.createDocumentFragment();
+    while (scene.firstChild) stash.appendChild(scene.firstChild);
+
+    LAYERS.forEach(function (def, idx) {
+      var plate = document.createElement("div");
+      plate.className = "layer-plate";
+      plate.setAttribute("data-layer", def.key);
+      plate.setAttribute("data-idx", String(idx));
+
+      var tag = document.createElement("div");
+      tag.className = "plate-tag";
+      var num = document.createElement("span");
+      num.className = "plate-num";
+      num.textContent = "L" + def.index;
+      tag.appendChild(num);
+      tag.appendChild(document.createTextNode(def.name));
+      plate.appendChild(tag);
+
+      var svg = svgs[def.key];
+      if (svg) {
+        svg.classList.add("pcb-layer-svg");
+        plate.appendChild(svg);
+      } else {
+        var empty = document.createElement("div");
+        empty.className = "plate-empty";
+        empty.textContent = "（这一层没有图元）";
+        plate.appendChild(empty);
+      }
+
+      scene.appendChild(plate);
+      plates.push({ key: def.key, index: idx, el: plate });
+    });
+
+    if (stash.childNodes && stash.childNodes.length) {
+      /* 丢弃未识别的残留节点，保持场景干净 */
+      while (stash.firstChild) stash.removeChild(stash.firstChild);
+    }
+  }
+
+  /* ---------------- 3D 变换 ---------------- */
+  /* 自动适配：按当前姿态（含爆炸高度与透视放大）算出能完整放进视口的缩放 */
+  function fitZoom() {
+    var vpW = (viewport && viewport.clientWidth) ? viewport.clientWidth : window.innerWidth;
+    var vpH = (viewport && viewport.clientHeight) ? viewport.clientHeight : 520;
+    var availW = Math.max(120, vpW - 40);
+    var availH = Math.max(120, vpH - 62);
+    var rxRad = state.rx * Math.PI / 180;
+    var rzRad = state.rz * Math.PI / 180;
+    var totalZ = Math.max(0, (plates.length - 1) * (state.gap + MIN_SEP));
+    var needW = plateW * Math.abs(Math.cos(rzRad)) + plateH * Math.abs(Math.sin(rzRad));
+    var needH = plateH * Math.abs(Math.cos(rxRad)) + totalZ * Math.abs(Math.sin(rxRad)) + 24;
+    var grow = PERSPECTIVE / Math.max(240, PERSPECTIVE - totalZ / 2);
+    needW *= grow;
+    needH *= grow;
+    return Math.max(0.18, Math.min(1, availW / needW, availH / needH));
+  }
+
+  function currentZoom() {
+    return Math.max(0.15, fitZoom() * state.zoomFactor);
+  }
+
+  function applyTransform() {
+    var zoom = currentZoom();
+    scene.style.transform =
+      "scale(" + zoom.toFixed(3) + ") rotateX(" + state.rx + "deg) rotateZ(" + state.rz + "deg)";
+
+    var mid = (plates.length - 1) / 2;
+    plates.forEach(function (p) {
+      var z = (mid - p.index) * (state.gap + MIN_SEP);
+      var lift = (state.focus !== "all" && p.key === state.focus) ? 16 : 0;
+      p.el.style.transform =
+        "translateZ(" + z.toFixed(1) + "px) translateY(" + (-lift) + "px)";
+      p.el.classList.toggle("is-hidden", !state.visible[p.key]);
+      p.el.classList.toggle("is-focus", state.focus === p.key);
+      p.el.classList.toggle("is-dim", state.focus !== "all" && state.focus !== p.key);
+    });
+
+    setText("lbl-gap", Math.round(state.gap) + " px");
+    setText("lbl-rx", Math.round(state.rx) + "°");
+    setText("lbl-rz", Math.round(state.rz) + "°");
+  }
+
+  function syncSliders() {
+    var g = byId("slider-gap"), rx = byId("slider-rx"), rz = byId("slider-rz");
+    if (g) g.value = String(Math.round(state.gap));
+    if (rx) rx.value = String(Math.round(state.rx));
+    if (rz) rz.value = String(Math.round(state.rz));
+  }
+
+  function computeBaseZoom() {
+    /* 保留接口：缩放改为每次变换时按姿态自适应（见 fitZoom） */
+    return fitZoom();
+  }
+
+  function setView(gap, rx, rz, zoomFactor) {
+    state.gap = Math.max(0, Math.min(80, gap));
+    state.rx = Math.max(0, Math.min(180, rx));
+    state.rz = Math.max(-180, Math.min(180, rz));
+    if (typeof zoomFactor === "number") state.zoomFactor = zoomFactor;
+    syncSliders();
+    applyTransform();
+  }
+
+  /* ---------------- 聚焦与科普 ---------------- */
+  function renderScience() {
+    var titleEl = byId("sci-title"), statsEl = byId("sci-stats"), descEl = byId("sci-desc");
+    if (!titleEl || !statsEl || !descEl) return;
+    if (state.focus === "all") {
+      titleEl.textContent = "全板 7 层叠层";
+      statsEl.textContent = "点击任意一层查看它是否导电、工厂怎么做出它。";
+      descEl.textContent = "最外两层是丝印白字，往里是阻焊保护漆，再往里才是真正通电的铜箔，最中间是绝缘的 FR-4 芯板。";
+      return;
+    }
+    var def = LAYER_BY_KEY[state.focus];
+    if (!def) return;
+    var meta = layerMeta[state.focus] || {};
+    var name = String(pick(meta, "name", "name", def.name) || def.name);
+    var badge = String(pick(meta, "badge", "badge", def.badge) || def.badge);
+    var stats = String(pick(meta, "stats", "stats", "") || "");
+    var science = String(pick(meta, "science", "science", def.science) || def.science);
+    var conductive = pick(meta, "conductive", "conductive", def.conductive);
+    titleEl.textContent = def.index + ". " + name;
+    statsEl.textContent =
+      (conductive ? "导电层" : "绝缘层（不导电）") + " · " + badge + (stats ? " · " + stats : "");
+    descEl.textContent = science;
+  }
+
+  function syncLayerRows() {
+    Array.prototype.forEach.call(document.querySelectorAll(".layer-row"), function (row) {
+      var k = row.getAttribute("data-layer");
+      row.classList.toggle("is-active", state.focus === k);
+      row.classList.toggle("is-off", !state.visible[k]);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".layer-vis"), function (box) {
+      var k = box.getAttribute("data-layer");
+      box.checked = !!state.visible[k];
+    });
+  }
+
+  function setFocus(key) {
+    state.focus = (key && key !== "all" && state.focus === key) ? "all" : (key || "all");
+    syncLayerRows();
+    renderScience();
+    applyTransform();
+  }
+
+  function setLayerVisible(key, on) {
+    if (!(key in state.visible)) return;
+    state.visible[key] = !!on;
+    if (!on && state.focus === key) state.focus = "all";
+    syncLayerRows();
+    renderScience();
+    applyTransform();
+  }
+
+  function showAllLayers() {
+    LAYERS.forEach(function (l) { state.visible[l.key] = true; });
+    state.focus = "all";
+    syncLayerRows();
+    renderScience();
+    applyTransform();
+  }
+
+  /* ---------------- 三步导览 ---------------- */
+  function markTour(step) {
+    [1, 2, 3].forEach(function (n) {
+      var btn = byId("tour-step-" + n);
+      if (btn) btn.classList.toggle("is-active", n === step);
+    });
+  }
+
+  function setTourStatus(text) { setText("tour-status", text); }
+
+  function sideLabel() {
+    return sigSide === "bottom" ? "背面（底层丝印）" : "正面（顶层丝印）";
+  }
+
+  function focusSignature() {
+    var layerKey = sigSide === "bottom" ? "bottom_silk" : "top_silk";
+    if (!state.visible[layerKey]) state.visible[layerKey] = true;
+    state.focus = layerKey;
+    syncLayerRows();
+    renderScience();
+
+    /* 背面用「左右翻」而不是「上下翻」：rotateX(180)+rotateZ(180) 等价于 rotateY(180)，
+       底层丝印在 SVG 里已按镜像绘制，这样翻过来文字才是正的 */
+    setView(0, sigSide === "bottom" ? 180 : 0, sigSide === "bottom" ? 180 : 0, 1.1);
+
+    var hot = document.querySelectorAll(".user-signature-group");
+    Array.prototype.forEach.call(hot, function (el) { el.classList.add("sig-hot"); });
+
+    var pos = "";
+    if (sigXMm !== null && sigYMm !== null) {
+      pos = "｜坐标：(" + sigXMm.toFixed(2) + " mm, " + sigYMm.toFixed(2) + " mm)";
+    }
+    setText("sig-callout-text",
+      "签名文字：「" + (sigText || "（未填写）") + "」｜印在：" + sideLabel() + pos);
+    setTourStatus("已经翻到印着你签名的那一面，并把其他层调暗了。几何预检仅供参考，不阻断导出。");
+    markTour(3);
+    applyTransform();
+  }
+
+  function tourStep(step) {
+    if (step === 2) {
+      state.focus = "all";
+      syncLayerRows();
+      renderScience();
+      setView(56, 58, -30, 1);
+      setTourStatus("现在把 7 层拉开了：最外面两层是白字丝印，往里是保护漆，再往里才是真正通电的铜线。");
+      markTour(2);
+    } else if (step === 3) {
+      focusSignature();
+    } else {
+      state.focus = "all";
+      syncLayerRows();
+      renderScience();
+      setView(0, 56, -28, 1);
+      setTourStatus("现在看到的是整块板子。按住拖一拖可以转着看，滚轮可以放大缩小。");
+      markTour(1);
+    }
+  }
+
+  /* ---------------- 事实面板（纯文本） ---------------- */
+  function renderFacts() {
+    if (projectName) setText("project-name", projectName);
+    setText("pill-format", "源格式：" + (sourceFormat ? String(sourceFormat).toUpperCase() : "—"));
+    var sizeText = (widthMm === null || heightMm === null)
+      ? "—"
+      : fmtMm(widthMm) + " × " + fmtMm(heightMm) + " mm";
+    setText("pill-size", "真实板尺寸：" + sizeText);
+    setText("fact-size", sizeText);
+    setText("fact-side", sideLabel() + (sigText ? " · 文字「" + sigText + "」" : ""));
+    setText("fact-note", "几何预检仅供参考，不阻断导出");
+  }
+
+  /* ---------------- QQ 群（安全 DOM + 官方域名白名单） ---------------- */
+  var QQ_ALLOWED_HOSTS = ["qm.qq.com", "jq.qq.com", "qun.qq.com"];
+
+  function safeQqUrl(value) {
+    if (typeof value !== "string") return "";
+    var raw = value.trim();
+    if (!raw) return "";
+    var parsed;
+    try { parsed = new URL(raw); } catch (e) { return ""; }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    if (QQ_ALLOWED_HOSTS.indexOf(parsed.hostname.toLowerCase()) === -1) return "";
+    return parsed.href;
+  }
+
+  function renderQqGroups() {
+    var box = byId("qq-box");
+    if (!box) return;
+    var raw = pick(CFG, "qqGroups", "qq_groups", null);
+    if (!Array.isArray(raw)) raw = [];
+    box.textContent = "";
+
+    var nodes = [];
+    raw.forEach(function (item) {
+      if (!item || typeof item !== "object") return;
+      var url = safeQqUrl(item.url);
+      var number = (typeof item.number === "number")
+        ? String(item.number)
+        : (typeof item.number === "string" ? item.number.trim() : "");
+      var label = (typeof item.label === "string" && item.label.trim())
+        ? item.label.trim() : "项目 QQ 交流群";
+      var source = (typeof item.source === "string" && item.source.trim()) ? item.source.trim() : "";
+
+      if (url) {
+        var link = document.createElement("a");
+        link.className = "qq-link";
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = label;
+        nodes.push(link);
+      } else if (number) {
+        /* 纯群号只做文本展示，不生成 href */
+        var span = document.createElement("span");
+        span.className = "qq-number";
+        span.textContent = "QQ群：" + number;
+        nodes.push(span);
+      } else {
+        return;
+      }
+
+      if (source) {
+        var src = document.createElement("span");
+        src.className = "qq-source";
+        src.textContent = "来源：" + source;
+        nodes.push(src);
+      }
+    });
+
+    if (!nodes.length) {
+      box.hidden = true;
+      return;
+    }
+    var title = document.createElement("div");
+    title.className = "qq-title";
+    title.textContent = "一起交流：";
+    box.appendChild(title);
+    nodes.forEach(function (n) { box.appendChild(n); });
+    box.hidden = false;
+  }
+
+  /* ---------------- BOM CSV ---------------- */
+  var bomCsv = String(pick(CFG, "bomCsv", "bom_csv", "") || "");
+  var bomFileName = String(pick(CFG, "bomFileName", "bom_file_name", "") || "FirstBoard_BOM.csv");
+
+  function bomLineCount() {
+    if (!bomCsv) return 0;
+    return bomCsv.split(/\r\n|\r|\n/).filter(function (l) { return l.trim() !== ""; }).length;
+  }
+
+  function renderBomMeta() {
+    var lines = bomLineCount();
+    setText("bom-meta", bomCsv
+      ? "文件名：" + bomFileName + " · 数据行约 " + Math.max(0, lines - 1) + " 行（含表头）"
+      : "本次没有可下载的 BOM 数据");
+  }
+
+  function downloadBomCsv() {
+    var status = byId("bom-status");
+    if (!bomCsv) {
+      if (status) status.textContent = "本次没有可下载的 BOM 数据。";
+      return;
+    }
+    try {
+      var blob = new Blob(["\uFEFF" + bomCsv], { type: "text/csv;charset=utf-8;" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = bomFileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+      if (status) status.textContent = "已开始下载：" + bomFileName;
+    } catch (e) {
+      if (status) status.textContent = "浏览器阻止了下载，请换用较新的浏览器再试。";
+    }
+  }
+
+  function previewBomCsv() {
+    var status = byId("bom-status");
+    if (!status) return;
+    if (!bomCsv) {
+      status.textContent = "本次没有可下载的 BOM 数据。";
+      return;
+    }
+    var head = bomCsv.split(/\r\n|\r|\n/).filter(function (l) { return l.trim() !== ""; }).slice(0, 6);
+    status.textContent = "前几行预览：" + head.join(" ｜ ");
+  }
+
+  /* ---------------- 事件绑定 ---------------- */
+  function bindTour() {
+    [1, 2, 3].forEach(function (n) {
+      var btn = byId("tour-step-" + n);
+      if (btn) btn.addEventListener("click", function () { tourStep(n); });
+    });
+  }
+
+  function bindSliders() {
+    var g = byId("slider-gap"), rx = byId("slider-rx"), rz = byId("slider-rz");
+    if (g) g.addEventListener("input", function () { state.gap = Number(g.value) || 0; applyTransform(); });
+    if (rx) rx.addEventListener("input", function () { state.rx = Number(rx.value) || 0; applyTransform(); });
+    if (rz) rz.addEventListener("input", function () { state.rz = Number(rz.value) || 0; applyTransform(); });
+  }
+
+  function wrapRz(v) {
+    var r = v;
+    while (r > 180) r -= 360;
+    while (r < -180) r += 360;
+    return r;
+  }
+
+  function bindPresets() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-preset]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var p = btn.getAttribute("data-preset");
+        if (p === "collapse") { setView(0, state.rx, state.rz, state.zoomFactor); }
+        else if (p === "explode") { setView(56, 58, -30, 1); }
+        else if (p === "flip") {
+          /* 左右翻面：rx 0↔180 同时 rz 加减 180，保证背面文字是正的 */
+          if (state.rx < 90) { setView(state.gap, 180, wrapRz(state.rz + 180), state.zoomFactor); }
+          else { setView(state.gap, 0, wrapRz(state.rz - 180), state.zoomFactor); }
+        }
+        else if (p === "focus") { focusSignature(); }
+        else if (p === "front") { setView(state.gap, 0, 0, state.zoomFactor); }
+        else if (p === "back") { setView(state.gap, 180, 180, state.zoomFactor); }
+        else if (p === "side") { setView(68, 76, -12, 1); }
+        else if (p === "all") { showAllLayers(); }
+      });
+    });
+  }
+
+  function bindLayerList() {
+    Array.prototype.forEach.call(document.querySelectorAll(".layer-vis"), function (box) {
+      box.addEventListener("change", function () {
+        setLayerVisible(box.getAttribute("data-layer"), box.checked);
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".layer-name"), function (btn) {
+      btn.addEventListener("click", function () {
+        setFocus(btn.getAttribute("data-layer"));
+      });
+    });
+  }
+
+  function bindViewport() {
+    if (!viewport) return;
+    var drag = null;
+
+    viewport.addEventListener("pointerdown", function (e) {
+      if (e.target && e.target.closest && e.target.closest("button")) return;
+      var plateEl = (e.target && e.target.closest) ? e.target.closest(".layer-plate") : null;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0, plate: plateEl };
+      viewport.classList.add("is-dragging");
+      if (viewport.setPointerCapture) {
+        try { viewport.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+      }
+    });
+
+    viewport.addEventListener("pointermove", function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var dx = e.clientX - drag.x;
+      var dy = e.clientY - drag.y;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      drag.moved += Math.abs(dx) + Math.abs(dy);
+      if (drag.moved < 4) return;
+      var nextRx = Math.max(0, Math.min(180, state.rx - dy * 0.45));
+      var nextRz = state.rz + dx * 0.55;
+      if (nextRz > 180) nextRz -= 360;
+      if (nextRz < -180) nextRz += 360;
+      state.rx = nextRx;
+      state.rz = nextRz;
+      syncSliders();
+      applyTransform();
+    });
+
+    function endDrag(e) {
+      if (!drag || (e && e.pointerId !== drag.id)) return;
+      var plate = drag.plate;
+      var moved = drag.moved;
+      drag = null;
+      viewport.classList.remove("is-dragging");
+      if (moved < 4 && plate) {
+        setFocus(plate.getAttribute("data-layer"));
+      }
+    }
+    viewport.addEventListener("pointerup", endDrag);
+    viewport.addEventListener("pointercancel", endDrag);
+
+    viewport.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      var delta = e.deltaY > 0 ? -0.07 : 0.07;
+      state.zoomFactor = Math.max(0.5, Math.min(2.2, state.zoomFactor + delta));
+      applyTransform();
+    }, { passive: false });
+
+    var zin = byId("btn-zoom-in"), zout = byId("btn-zoom-out"), reset = byId("btn-reset");
+    if (zin) zin.addEventListener("click", function () {
+      state.zoomFactor = Math.min(2.2, state.zoomFactor + 0.12); applyTransform();
+    });
+    if (zout) zout.addEventListener("click", function () {
+      state.zoomFactor = Math.max(0.5, state.zoomFactor - 0.12); applyTransform();
+    });
+    if (reset) reset.addEventListener("click", function () {
+      LAYERS.forEach(function (l) { state.visible[l.key] = true; });
+      state.focus = "all";
+      syncLayerRows();
+      renderScience();
+      tourStep(1);
+    });
+  }
+
+  function bindBom() {
+    var dl = byId("btn-bom"), pv = byId("btn-bom-open");
+    if (dl) dl.addEventListener("click", downloadBomCsv);
+    if (pv) pv.addEventListener("click", previewBomCsv);
+  }
+
+  /* ---------------- 初始化 ---------------- */
+  applyViewportGuard();
+  buildPlates();
+  renderFacts();
+  renderQqGroups();
+  renderBomMeta();
+  bindTour();
+  bindSliders();
+  bindPresets();
+  bindLayerList();
+  bindViewport();
+  bindBom();
+
+  computeBaseZoom();
+  syncLayerRows();
+  renderScience();
+  tourStep(1);
+
+  clampStrayLayerNodes();
+  enforceNoOverflow();
+
+  function onViewportChange() {
+    applyViewportGuard();
+    computeBaseZoom();
+    applyTransform();
+    clampStrayLayerNodes();
+    enforceNoOverflow();
+  }
+
+  window.addEventListener("resize", onViewportChange);
+  window.addEventListener("orientationchange", onViewportChange);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", onViewportChange);
+  }
+  window.addEventListener("load", function () {
+    onViewportChange();
+    window.setTimeout(onViewportChange, 120);
+  });
+})();
+</script>
+<!--
+  FB_CONFIG 期望字段（Rust 端注入，camelCase 优先，snake_case 亦可）：
+    projectName   工程名（纯文本，用于页头）
+    sourceFormat  源格式，例如 "epro2" / "epcb2" / "eprj3" / "json"
+    widthMm       真实板宽（毫米，数字）
+    heightMm      真实板高（毫米，数字）
+    signature     { text, side("top"|"bottom"), xMm, yMm, ... }  其余字段可选
+    bomCsv        BOM CSV 文本（UTF-8，下载时自动补 BOM 头）
+    bomFileName   下载文件名
+    qqGroups      [ { label, url, number, source } ]  url 仅接受 qm.qq.com / jq.qq.com / qun.qq.com
+    layers        层元数据：对象映射 { top_silk: {...}, ... } 或数组 [ { key, name, badge,
+                  conductive, stats, science } ]，缺省时使用模板内置中文文案
+  7 个 SVG 片段必须各自带 data-layer，模板会自动把它们包进 3D 板层并按
+  top_silk → bottom_silk 的顺序堆叠。
+-->
+</body>
+</html>

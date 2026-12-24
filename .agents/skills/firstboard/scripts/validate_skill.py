@@ -23,6 +23,13 @@ REQUIRED_TRIGGERS = [
 ]
 EXPECTED_COMMANDS = ["doctor", "run", "web"]
 REQUIRED_REFERENCES = ["references/COMMANDS.md", "references/WEB_API.md"]
+REQUIRED_RUST_FILES = [
+    "Cargo.toml",
+    "rust/crates/firstboard-core/src/lib.rs",
+    "rust/crates/firstboard-eda/src/lib.rs",
+    "rust/crates/firstboard-cli/src/main.rs",
+    "rust/assets/workbench.html",
+]
 
 
 class ValidationError(Exception):
@@ -175,12 +182,16 @@ def main() -> int:
 
         for command in EXPECTED_COMMANDS:
             validate_command_exists(command)
+        for relative in REQUIRED_RUST_FILES:
+            if not (PROJECT_ROOT / relative).is_file():
+                raise ValidationError(f"required Rust implementation file is missing: {relative}")
 
         print("[PASS] frontmatter: name, third-person description, trigger coverage")
         print(f"[PASS] progressive disclosure: SKILL.md has {line_count} lines")
         print(f"[PASS] relative links: {link_count} checked across {len(markdown_files)} Markdown files")
         print(f"[PASS] required references: {', '.join(REQUIRED_REFERENCES)}")
         print(f"[PASS] CLI subcommands available: {', '.join(EXPECTED_COMMANDS)}")
+        print("[PASS] Rust workspace and native workbench files present")
         print("FirstBoard skill validation passed.")
         return 0
     except (ValidationError, OSError, subprocess.SubprocessError) as exc:

@@ -1,8 +1,21 @@
 # FirstBoard CLI 与多轮指令参考
 
-以下命令均在 `D:\AI\firstboard` 下执行。解释器可用 `D:\Software\Miniconda\python.exe`，脚本入口是项目根目录的 `firstboard.py`。CLI 每次 `run` 都是一次独立执行；需要在同一会话里反复改候选、签名或面时，改用 [WEB_API.md](WEB_API.md) 描述的 Web 模式。
+以下命令均在 `D:\AI\firstboard` 下执行。**v1.3 起优先使用原生 Rust**；Python `firstboard.py` 仅作 v1.2 参考实现。CLI 每次 `run` 都是一次独立执行；需要在同一会话里反复改候选、签名或面时，改用 [WEB_API.md](WEB_API.md) 描述的 Web 模式。
 
-## 1. 环境自检
+## 0. Rust 主命令
+
+```powershell
+$fb = 'D:\AI\firstboard\scripts\cargo-rust.ps1'
+powershell -NoProfile -ExecutionPolicy Bypass -File $fb test --workspace
+powershell -NoProfile -ExecutionPolicy Bypass -File $fb run -p firstboard-cli -- doctor
+powershell -NoProfile -ExecutionPolicy Bypass -File $fb run -p firstboard-cli -- run --input '<链接或外观描述>' --signature '<签名>'
+powershell -NoProfile -ExecutionPolicy Bypass -File $fb run -p firstboard-cli -- run --project-file '<工程路径>' --signature '<签名>'
+powershell -NoProfile -ExecutionPolicy Bypass -File $fb run -p firstboard-cli -- web --open
+```
+
+`firstboard-core` 负责识别、OSHWHub 与 QQ，`firstboard-eda` 负责工程解析/几何/导出，`firstboard-cli` 负责 CLI、Agent 和 Axum Web。真实联网测试使用 `test -p firstboard-core --test online -- --ignored --nocapture`。发布使用 `build --release -p firstboard-cli`。
+
+## 1. Python 参考实现环境自检
 
 ```powershell
 D:\Software\Miniconda\python.exe D:\AI\firstboard\firstboard.py doctor

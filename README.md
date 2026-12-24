@@ -24,7 +24,22 @@
 
 ---
 
-## 怎么跑
+## Rust 主实现（v1.3，推荐）
+
+项目已建立原生 Rust workspace：`firstboard-core` 负责多源识别/OSHWHub/QQ，`firstboard-eda` 负责工程解析/几何/导出，`firstboard-cli` 负责 Clap CLI、Axum 多轮 Agent 和 Web API。**Rust 不调用 Python**；现有 `web/` 仅负责浏览器展示，嘉立创EDA 内执行片段仍保留必要 JavaScript。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\firstboard\scripts\cargo-rust.ps1 test --workspace
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\firstboard\scripts\cargo-rust.ps1 run -p firstboard-cli -- doctor
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\firstboard\scripts\cargo-rust.ps1 run -p firstboard-cli -- web --open
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\firstboard\scripts\cargo-rust.ps1 build --release -p firstboard-cli
+```
+
+真实联网测试使用 `test -p firstboard-core --test online -- --ignored --nocapture`。架构见 [docs/RUST_ARCHITECTURE.md](docs/RUST_ARCHITECTURE.md)。
+
+---
+
+## Python 参考实现（v1.2）
 
 ### 1. 环境要求
 - Python 3.10+（本机实测：`D:\Software\Miniconda\python.exe`，依赖 `requests`, `beautifulsoup4`）
@@ -108,6 +123,8 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\.agents\skills\firstboard\scri
 
 ## 当前状态
 
+- **已完成（v1.3 Rust 原生重写）**：新增 Cargo workspace 与三个原生 crate；核心识别、OSHWHub、QQ、EDA 解析、几何、工程/BOM 导出、CLI、Axum Agent 均由 Rust 执行；保留现有 Web 前端和 JS 3D 运行时，Python 仅作参考实现。
+
 - **已完成（v1.1 AI Agent 形态）**：新增本地 Web 多轮对话 Agent、显式会话状态机、Top 3 候选确认、签名/丝印面/装饰策略调整、单 worker 异步执行、独立运行目录、产物白名单与沙箱预览；新增标准 Agent Skill 及 API/CLI 参考。Web 默认严格候选确认，不自动下单。
 - **已完成（v1.2 小白体验与复刻优先）**：首页改为三步简易引导，3D 默认提供“看整体 / 拆开看看 / 找签名”导览，复杂参数收进进阶区；开源项目页中的真实 QQ 邀请链接或群号进入候选、报告和 3D 展示；DRC/签名几何预检只作参考，不再阻断导出。
 - **已完成（初版 MVP v1.0）**：
@@ -137,12 +154,21 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\.agents\skills\firstboard\scri
 - **Antigravity（v1.2 后端与集成）**：实现非阻断 DRC 默认策略、真实 QQ 群链接/群号提取与全链路展示、CLI/报告字段、官方域名校验、Git 基线与回归测试。
 - **DSH（v1.2，`dsh-baton` + Qoder CN MiniMax-M4）**：负责 `web/` 与 `src/visualizer_3d.py` 小白化改版，完成三步首页、可选个性化设置、3D 三步导览、进阶折叠区、动态几何预检与 QQ 群安全 DOM 展示。
 
+- **DSH（v1.3 Rust Core）**：实现 `firstboard-core` 的多源 ingest、OSHWHub、视觉兜底、候选落地和 QQ 提取。
+- **Antigravity 子智能体（Rust EDA Builder）**：实现 `firstboard-eda` 的 Std/Pro 工程解析、几何签名、无损回写、BOM 与真实 7 层 SVG。
+- **DSH（v1.3 Rust 3D Template）**：实现 `rust/assets/workbench.html` 零依赖三步导览模板。
+- **Antigravity（v1.3 CLI/Web 集成）**：实现 `firstboard-cli`、Axum 会话与 API、pipeline、构建脚本、样本/契约测试和 Git 版本化。
+
 ---
 
 ## 目录
 
 ```text
 D:\AI\firstboard\
+├── Cargo.toml                      # Rust workspace 根入口
+├── Cargo.lock
+├── rust\                           # 原生 crates 与零依赖 3D 模板
+├── scripts\cargo-rust.ps1          # 项目内 Rust 工具链包装脚本
 ├── README.md                       # 项目主说明文档（本文件）
 ├── firstboard.py                   # 主控 CLI 入口（doctor / run / web）
 ├── src\
@@ -185,3 +211,5 @@ D:\AI\firstboard\
 - 2026-12-24　真实浏览器验收通过：HoloCubic 第 1 候选从描述检索到安全签名与 7 层 3D/BOM 全流程一次成功；修复 Web 沙箱 Bridge 初始化探测造成的 CSP 噪音，并在完成消息中明确首选丝印面与实际安全落面。
 
 - 2026-12-24　升级 v1.2：默认 DRC/签名几何预检仅提示不阻断导出；新增开源项目 QQ 邀请链接/群号提取与展示；M4 完成小白三步首页、3D 导览和进阶折叠区；通过真实浏览器交互验收并建立本地 Git 版本基线。
+
+- 2026-12-24　落地 Rust 原生重写：`firstboard-core` / `firstboard-eda` / `firstboard-cli` workspace，原生 Axum Web、真实 Std/Pro 解析与 7 层 SVG；补齐远程 token、会话上限、统一 API 错误码和输出递归保护。详见 [docs/RUST_ARCHITECTURE.md](docs/RUST_ARCHITECTURE.md) 与 [docs/RUST_VALIDATION.md](docs/RUST_VALIDATION.md)。

@@ -36,9 +36,10 @@ GET /api/health
 {
   "service": "firstboard-web-agent",
   "status": "ok",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "sessions": 0,
-  "worker_count": 1
+  "worker_count": 1,
+  "engine": "rust"
 }
 ```
 

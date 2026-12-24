@@ -20,6 +20,18 @@ description: FirstBoard（一板成真）硬件复刻工作流：把短视频、
 - 要最终确认打样价格、SMT 费用或付款：以嘉立创下单页和结算页为准；FirstBoard 的免费券判断只作预检。
 - 要把离线几何检查、规则兜底或未执行的在线脚本说成已验证的联网搜索、EDA DRC 或下单成功。
 
+## Rust 主入口（v1.3 起优先）
+
+优先使用原生 Rust workspace，不调用 Python。项目内构建脚本会自动设置 `CARGO_HOME/RUSTUP_HOME/TMP/TEMP`：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\firstboard\scripts\cargo-rust.ps1 test --workspace
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\firstboard\scripts\cargo-rust.ps1 run -p firstboard-cli -- doctor
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\firstboard\scripts\cargo-rust.ps1 run -p firstboard-cli -- web --open
+```
+
+发布使用 `build --release -p firstboard-cli`，产物为 `target/release/firstboard.exe`。Rust 架构见项目 `docs/RUST_ARCHITECTURE.md`；原 Python `firstboard.py` 仅作 v1.2 参考实现。
+
 ## 执行步骤
 
 1. **先确认环境**：运行 `doctor`，记录模型后端、嘉立创EDA 是否被检测到、Bridge 是否正在运行。Web 模式按 [WEB_API.md](references/WEB_API.md) 启动并请求 `GET /api/health`，确认服务可达后再创建会话。

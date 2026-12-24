@@ -13,6 +13,10 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Rust
+/target/
+/.tools/
+
 # Local credentials
 .env
 .env.*

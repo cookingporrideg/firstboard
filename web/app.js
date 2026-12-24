@@ -15,6 +15,7 @@
   let session = null;
   let polling = false;
   let activeTab = "projects";
+  const apiToken = new URLSearchParams(window.location.search).get("token") || "";
   let lastRenderKey = "";
   let candidatesRenderKey = "";
   let loadedWorkbenchKey = "";
@@ -22,7 +23,7 @@
   async function api(path, options = {}) {
     const response = await fetch(path, {
       ...options,
-      headers: { "Content-Type": "application/json", "X-FirstBoard-Client": "web", ...(options.headers || {}) }
+      headers: { "Content-Type": "application/json", "X-FirstBoard-Client": "web", "X-FirstBoard-Token": apiToken, ...(options.headers || {}) }
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error?.message || `请求失败 (${response.status})`);
