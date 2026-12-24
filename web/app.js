@@ -15,6 +15,9 @@
   let session = null;
   let polling = false;
   let activeTab = "projects";
+  let lastRenderKey = "";
+  let candidatesRenderKey = "";
+  let loadedWorkbenchKey = "";
 
   async function api(path, options = {}) {
     const response = await fetch(path, {
@@ -52,6 +55,9 @@
   }
 
   function setConnection(ok, text) {
+    const connectionKey = `${ok}:${text}`;
+    if (ui.connection.dataset.state === connectionKey) return;
+    ui.connection.dataset.state = connectionKey;
     ui.connection.classList.toggle("off", !ok);
     ui.connection.textContent = "";
     const dot = document.createElement("i");
@@ -61,9 +67,12 @@
   async function createSession() {
     try {
       session = await api("/api/sessions", { method: "POST", body: "{}" });
+      lastRenderKey = "";
+      candidatesRenderKey = "";
+      loadedWorkbenchKey = "";
       setConnection(true, "本地运行");
       if (ui.details) ui.details.open = false;
-      render();
+      render(true);
     } catch (error) {
       setConnection(false, "连接失败");
       appendLocalError(error.message);
@@ -112,24 +121,38 @@
     ui.messages.scrollTop = ui.messages.scrollHeight;
   }
 
-  function renderMessages(messages) {
-    ui.messages.textContent = "";
-    for (const message of messages) {
-      const row = document.createElement("div");
-      row.className = `message ${message.role} ${message.kind || "text"}`;
-      if (message.role === "assistant") {
-        const avatar = document.createElement("div");
-        avatar.className = "avatar";
-        avatar.textContent = "FB";
-        row.appendChild(avatar);
-      }
-      const bubble = document.createElement("div");
-      bubble.className = "bubble";
-      bubble.textContent = message.content;
-      row.appendChild(bubble);
-      ui.messages.appendChild(row);
+  function buildMessageRow(message) {
+    const row = document.createElement("div");
+    row.className = `message ${message.role} ${message.kind || "text"}`;
+    row.dataset.messageId = message.id;
+    if (message.role === "assistant") {
+      const avatar = document.createElement("div");
+      avatar.className = "avatar";
+      avatar.textContent = "FB";
+      row.appendChild(avatar);
     }
-    ui.messages.scrollTop = ui.messages.scrollHeight;
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = message.content;
+    row.appendChild(bubble);
+    return row;
+  }
+
+  function renderMessages(messages) {
+    const existingRows = Array.from(ui.messages.querySelectorAll("[data-message-id]"));
+    const shouldFollow = existingRows.length === 0 ||
+      ui.messages.scrollHeight - ui.messages.scrollTop - ui.messages.clientHeight < 96;
+    const isSamePrefix = existingRows.every((row, index) => messages[index]?.id === row.dataset.messageId);
+
+    // 既有消息保持原 DOM，不重放入场动画；只追加真正新增的消息。
+    if (!isSamePrefix || existingRows.length > messages.length) {
+      ui.messages.textContent = "";
+      messages.forEach((message) => ui.messages.appendChild(buildMessageRow(message)));
+    } else {
+      messages.slice(existingRows.length).forEach((message) => ui.messages.appendChild(buildMessageRow(message)));
+    }
+    // 用户正在向上阅读时不强制跳底；原本接近底部或首次加载才跟随新消息。
+    if (shouldFollow) ui.messages.scrollTop = ui.messages.scrollHeight;
   }
 
   /** 读取候选的可选 QQ 群字段；没有就返回空，绝不编造。 */
@@ -182,6 +205,16 @@
   }
 
   function renderCandidates(snapshot) {
+    const nextKey = JSON.stringify({
+      candidates: snapshot.candidates,
+      pickIndex: snapshot.config.pick_index,
+      confirmed: snapshot.selection_confirmed
+    });
+    if (nextKey === candidatesRenderKey) {
+      ui.candidates.querySelectorAll("button").forEach((button) => { button.disabled = snapshot.busy; });
+      return;
+    }
+    candidatesRenderKey = nextKey;
     ui.candidates.textContent = "";
     for (const project of snapshot.candidates) {
       const card = document.createElement("article");
@@ -236,8 +269,11 @@
     }
   }
 
-  function render() {
+  function render(force = false) {
     if (!session) return;
+    const renderKey = `${session.session_id}:${session.updated_at}`;
+    if (!force && renderKey === lastRenderKey) return;
+    lastRenderKey = renderKey;
     renderMessages(session.messages);
     ui.state.textContent = stateLabels[session.state] || session.state;
     ui.state.className = `state-badge${session.busy ? " busy-state" : ""}${session.state === "error" ? " error-state" : ""}`;
@@ -278,15 +314,17 @@
     $("workbench-frame").hidden = !ready;
     if (ready) {
       const frame = $("workbench-frame");
-      if (frame.dataset.session !== session.session_id || frame.dataset.updated !== session.updated_at) {
+      const reportKey = `${session.session_id}:${JSON.stringify(session.report)}`;
+      if (loadedWorkbenchKey !== reportKey) {
         frame.src = session.artifacts.workbench_url;
-        frame.dataset.session = session.session_id;
-        frame.dataset.updated = session.updated_at;
+        loadedWorkbenchKey = reportKey;
       }
       $("download-bom").href = session.artifacts.bom_url;
       $("download-report").href = session.artifacts.report_url;
     } else {
-      $("workbench-frame").removeAttribute("src");
+      const frame = $("workbench-frame");
+      if (loadedWorkbenchKey || frame.hasAttribute("src")) frame.removeAttribute("src");
+      loadedWorkbenchKey = "";
     }
   }
 

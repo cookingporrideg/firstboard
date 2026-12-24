@@ -124,6 +124,13 @@ class TestFirstBoardWeb(unittest.TestCase):
         status, csv_body, _ = self.request("GET", f"/api/sessions/{sid}/bom")
         self.assertEqual(status, 200)
         self.assertIn(b"Designator", csv_body)
+    def test_05_polling_does_not_rebuild_stable_ui(self) -> None:
+        source = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("if (!force && renderKey === lastRenderKey) return;", source)
+        self.assertIn("messages.slice(existingRows.length)", source)
+        self.assertIn("loadedWorkbenchKey !== reportKey", source)
+        self.assertNotIn("frame.dataset.updated", source, "普通消息时间戳不应触发 3D iframe 重载")
+        self.assertIn("nextKey === candidatesRenderKey", source)
 
 
 if __name__ == "__main__":
