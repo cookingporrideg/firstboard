@@ -613,7 +613,7 @@
       <span class="tag">防漏买</span>
     </div>
     <p class="hint">很多新手第一次打板只买了清单里的元件，结果板子焊好却发现缺线材、没刷固件点不亮——下面这些先备齐。</p>
-    <div class="rem-grid" style="margin-top:12px;">
+    <div class="rem-grid" id="rem-grid" style="margin-top:12px;">
       <div class="rem">
         <div class="rem-icon">🔌</div>
         <div>
@@ -911,6 +911,39 @@ const FB_CONFIG = /*__FIRSTBOARD_CONFIG__*/;
     return 1.4;
   }
 
+  /* 复用注入方已经拼好的板层（Rust 渲染器会直接给出 .layer-plate 结构） */
+  function adoptInjectedPlates() {
+    var existing = scene.querySelectorAll(".layer-plate[data-layer]");
+    if (!existing.length) return false;
+    var map = {};
+    Array.prototype.forEach.call(existing, function (el) {
+      var k = el.getAttribute("data-layer");
+      if (k && !map[k]) map[k] = el;
+    });
+    var adopted = 0;
+    LAYERS.forEach(function (def, idx) {
+      var el = map[def.key];
+      if (!el) return;
+      el.removeAttribute("onclick"); /* 模板自带事件绑定，去掉注入的行内处理避免重复触发 */
+      el.setAttribute("data-idx", String(idx));
+      var svg = el.querySelector("svg");
+      if (svg) svg.classList.add("pcb-layer-svg");
+      if (!el.querySelector(".plate-tag")) {
+        var tag = document.createElement("div");
+        tag.className = "plate-tag";
+        var num = document.createElement("span");
+        num.className = "plate-num";
+        num.textContent = "L" + def.index;
+        tag.appendChild(num);
+        tag.appendChild(document.createTextNode(def.name));
+        el.insertBefore(tag, el.firstChild);
+      }
+      plates.push({ key: def.key, index: idx, el: el });
+      adopted++;
+    });
+    return adopted === LAYERS.length;
+  }
+
   function buildPlates() {
     var svgs = collectInjectedSvgs();
     var aspect = measureAspect(svgs);
@@ -925,6 +958,17 @@ const FB_CONFIG = /*__FIRSTBOARD_CONFIG__*/;
     plateH = Math.max(120, plateH);
     scene.style.width = plateW + "px";
     scene.style.height = plateH + "px";
+
+    if (adoptInjectedPlates()) {
+      /* 注入的板层已按契约就位：清掉场景里其它残留元素即可 */
+      var kids = Array.prototype.slice.call(scene.children);
+      kids.forEach(function (kid) {
+        if (!kid.classList || !kid.classList.contains("layer-plate")) {
+          scene.removeChild(kid);
+        }
+      });
+      return;
+    }
 
     /* 把占位符注入的原始节点先挪进片段，避免与新建板层混杂 */
     var stash = document.createDocumentFragment();
@@ -1072,6 +1116,19 @@ const FB_CONFIG = /*__FIRSTBOARD_CONFIG__*/;
     renderScience();
     applyTransform();
   }
+
+  /* 兼容注入方可能带来的行内 onclick="focusLayer('key', event)"：只聚焦、不重复切换 */
+  window.focusLayer = function (key, evt) {
+    if (evt && evt.stopPropagation) evt.stopPropagation();
+    if (key === "all") {
+      state.focus = "all";
+      syncLayerRows();
+      renderScience();
+      applyTransform();
+      return;
+    }
+    if (state.focus !== key) setFocus(key);
+  };
 
   function setLayerVisible(key, on) {
     if (!(key in state.visible)) return;
@@ -1410,11 +1467,40 @@ const FB_CONFIG = /*__FIRSTBOARD_CONFIG__*/;
     if (pv) pv.addEventListener("click", previewBomCsv);
   }
 
+  function renderOffBoardReminders() {
+    var items = pick(CFG, "offBoardReminders", "off_board_reminders", []);
+    if (!Array.isArray(items) || !items.length) return;
+    var grid = byId("rem-grid");
+    if (!grid) return;
+    grid.textContent = "";
+    items.forEach(function (item) {
+      if (!item || typeof item !== "object") return;
+      var card = document.createElement("div");
+      card.className = "rem";
+      var icon = document.createElement("div");
+      icon.className = "rem-icon";
+      icon.textContent = String(item.icon || "🧩");
+      var body = document.createElement("div");
+      var title = document.createElement("div");
+      title.className = "rem-title";
+      title.textContent = String(item.title || "项目提醒");
+      var detail = document.createElement("div");
+      detail.className = "rem-detail";
+      detail.textContent = String(item.detail || "");
+      body.appendChild(title);
+      body.appendChild(detail);
+      card.appendChild(icon);
+      card.appendChild(body);
+      grid.appendChild(card);
+    });
+  }
+
   /* ---------------- 初始化 ---------------- */
   applyViewportGuard();
   buildPlates();
   renderFacts();
   renderQqGroups();
+  renderOffBoardReminders();
   renderBomMeta();
   bindTour();
   bindSliders();
@@ -1460,6 +1546,7 @@ const FB_CONFIG = /*__FIRSTBOARD_CONFIG__*/;
     bomCsv        BOM CSV 文本（UTF-8，下载时自动补 BOM 头）
     bomFileName   下载文件名
     qqGroups      [ { label, url, number, source } ]  url 仅接受 qm.qq.com / jq.qq.com / qun.qq.com
+    offBoardReminders [ { icon, title, detail } ]  当前项目的真实板外配件/固件/QQ群提醒
     layers        层元数据：对象映射 { top_silk: {...}, ... } 或数组 [ { key, name, badge,
                   conductive, stats, science } ]，缺省时使用模板内置中文文案
   7 个 SVG 片段必须各自带 data-layer，模板会自动把它们包进 3D 板层并按

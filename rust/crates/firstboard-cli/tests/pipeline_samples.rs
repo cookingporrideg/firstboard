@@ -54,6 +54,7 @@ fn rust_pipeline_generates_real_offline_deliverables() {
         );
     }
     assert!(html.contains("看整体") && html.contains("拆开看看") && html.contains("找到我的签名"));
+    assert!(html.contains("renderOffBoardReminders"));
     let report_path = deliverables["report_json"].as_str().unwrap();
     let disk: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(report_path).unwrap()).unwrap();
