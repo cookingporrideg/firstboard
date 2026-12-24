@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="FirstBoard 一板成真：从短视频种草到人生第一块 PCB 的本地多轮对话 Agent">
+  <title>FirstBoard · 一板成真</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span>FB</span><i></i></div>
+      <div><strong>FirstBoard</strong><span>一板成真 · 硬件复刻启蒙 Agent</span></div>
+    </div>
+    <div class="top-actions">
+      <span id="connection" class="connection"><i></i>本地运行</span>
+      <button id="new-session" class="button button-ghost" type="button">新会话</button>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <section class="chat-panel" aria-label="FirstBoard 对话">
+      <div class="panel-heading">
+        <div><span class="eyebrow">AGENT CHAT</span><h1>把灵感，变成第一块板</h1></div>
+        <span id="state-badge" class="state-badge">正在连接</span>
+      </div>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <div id="busy" class="busy" hidden><span></span><span></span><span></span><b>Agent 正在调用工具</b></div>
+      <div class="quick-prompts">
+        <button type="button" data-prompt="刷到一个桌面透明小方块棱镜屏幕，里面有个太空人转圈显示天气">透明小电视</button>
+        <button type="button" data-prompt="赛博朋克磁悬浮沙漏辉光摆件">冷门外观兜底</button>
+        <button type="button" data-prompt="帮助">多轮指令</button>
+      </div>
+      <form id="composer" class="composer">
+        <label for="message-input" class="sr-only">给 FirstBoard 发消息</label>
+        <textarea id="message-input" rows="3" maxlength="8000" placeholder="贴入视频链接，或描述你记得的外观、灯效与玩法…" required></textarea>
+        <div class="composer-footer">
+          <span>本地会话 · 不会自动下单</span>
+          <button id="send-button" class="button button-primary" type="submit">发送 <span aria-hidden="true">↗</span></button>
+        </div>
+      </form>
+    </section>
+
+    <section class="workspace" aria-label="项目工作台">
+      <div class="workspace-top">
+        <div class="tabs" role="tablist">
+          <button id="tab-projects" class="tab active" type="button" role="tab" aria-selected="true">开源方案</button>
+          <button id="tab-workbench" class="tab" type="button" role="tab" aria-selected="false">3D 交付工作台</button>
+        </div>
+        <a id="project-link" class="text-link" href="#" target="_blank" rel="noopener noreferrer" hidden>原开源项目 ↗</a>
+      </div>
+
+      <div id="projects-view" class="workspace-scroll">
+        <section id="welcome-card" class="welcome-card">
+          <div class="board-illustration" aria-hidden="true">
+            <div class="board-grid"></div><span class="chip chip-main">ESP32</span><span class="chip chip-small"></span>
+            <i class="led led-one"></i><i class="led led-two"></i><i class="led led-three"></i>
+            <div class="board-signature">MY FIRST PCB</div>
+          </div>
+          <div><span class="eyebrow">YOUR BOARD STARTS HERE</span><h2>不是只看懂，而是真正复刻出来</h2><p>识别种草项目、比对开源方案、保护关键丝印，再把 3D 剖视和 BOM 一起交付。</p></div>
+          <ol class="flow"><li><b>01</b><span>描述灵感<small>链接 / 外观 / 玩法</small></span></li><li><b>02</b><span>选定方案<small>Top 3 真实开源工程</small></span></li><li><b>03</b><span>安全生成<small>签名避障 + 3D + BOM</small></span></li></ol>
+        </section>
+
+        <section id="seed-card" class="seed-card" hidden>
+          <div><span class="eyebrow">识别结果</span><h2 id="seed-name"></h2><p id="seed-detail"></p></div>
+          <span id="backend-badge" class="backend-badge"></span>
+        </section>
+
+        <section id="candidates-section" hidden>
+          <div class="section-title"><div><span class="eyebrow">OPEN SOURCE MATCH</span><h2>选择你的复刻起点</h2></div><span id="match-mode"></span></div>
+          <div id="candidates" class="candidate-grid"></div>
+        </section>
+
+        <section id="config-section" class="config-section" hidden>
+          <div class="section-title"><div><span class="eyebrow">PERSONALIZE</span><h2>签名与安全策略</h2></div></div>
+          <div class="config-grid">
+            <label>纪念签名<input id="signature-input" maxlength="48" value="FirstBoard @小林"></label>
+            <label>优先丝印面<select id="side-input"><option value="top">正面 / Top</option><option value="bottom">背面 / Bottom</option></select></label>
+            <label class="checkbox-label"><input id="decorative-input" type="checkbox" checked><span>保留原装饰丝印<small>功能防呆与作者署名始终锁定</small></span></label>
+            <button id="apply-config" class="button button-secondary" type="button">应用设置</button>
+          </div>
+          <div class="run-row"><p>执行只生成本地交付物，不会自动下单或改动原工程。</p><button id="run-button" class="button button-primary" type="button">开始生成</button></div>
+        </section>
+
+        <section id="error-card" class="error-card" hidden><strong>这一步没有完成</strong><p id="error-text"></p></section>
+      </div>
+
+      <div id="workbench-view" class="workbench-view" hidden>
+        <div id="workbench-empty" class="workbench-empty"><span class="empty-icon">▱</span><h2>3D 工作台等待生成</h2><p>完成候选选择并执行后，在这里逐层剖开你的第一块 PCB。</p></div>
+        <div id="deliverables" class="deliverables" hidden>
+          <div><strong>本轮交付已就绪</strong><span>可反复调整签名与丝印面后重新生成</span></div>
+          <div class="download-actions"><a id="download-bom" class="button button-secondary" href="#" download>BOM CSV</a><a id="download-report" class="button button-secondary" href="#" download>验收 JSON</a></div>
+        </div>
+        <iframe id="workbench-frame" title="FirstBoard 7 层 3D 爆炸剖视工作台" sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox" hidden></iframe>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>
