@@ -64,6 +64,7 @@ class TestFirstBoardWeb(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(health["service"], "firstboard-web-agent")
         self.assertEqual(health["worker_count"], 1)
+        self.assertEqual(health["version"], "1.2.0")
         status, html, headers = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn(b"FirstBoard", html)

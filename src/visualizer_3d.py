@@ -23,7 +23,7 @@ import html
 import json
 import os
 import re
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from eda_bridge import (
     DEFAULT_SKILL_BRIDGE_SCRIPT,
@@ -347,7 +347,7 @@ def _build_seven_layer_svgs(board: ParsedBoard, view_box: str) -> List[Dict[str,
             "color": "#f8fafc",
             "conductive": False,
             "stats": f"正面丝印 {len(top_silks)} 处 + 专属签名位",
-            "science": "就像印在T恤上的白色图案！丝印层使用的是环氧树脂绝缘油墨，完全不导电，而且印在阻焊保护漆上方——所以你在空白处签上自己的名字，绝不可能引起电路短路！",
+            "science": "就像印在T恤上的白色图案！丝印层使用的是环氧树脂绝缘油墨，本身不导电，而且印在阻焊保护漆上方——所以在空白处签上名字不会碰到导电的铜线（签名几何预检仅供参考，不阻断导出）。",
             "svg": wrap_svg("top_silk", "".join(top_silk_els)),
         },
         {
@@ -482,7 +482,7 @@ def generate_interactive_3d_html(
         cond_pill = (
             '<span class="cond-pill cond-yes">⚡ 导电铜层</span>'
             if lyr["conductive"]
-            else '<span class="cond-pill cond-no">🛡️ 绝缘安全</span>'
+            else '<span class="cond-pill cond-no">🛡️ 绝缘不导电</span>'
         )
         legend_html_list.append(
             f'<div class="layer-item" id="legend-{lkey}" onclick="focusLayer(\'{lkey}\')">'
@@ -584,9 +584,27 @@ def generate_interactive_3d_html(
             "fontSizeProMil": sig.font_size_pro_mil,
             "strokeWidthProMil": sig.stroke_width_pro_mil,
             "rotationDeg": sig.rotation_deg,
+            # 几何预检仅作参考，不阻断导出；主线程可覆盖/补齐这些字段。
+            "drcPassed": bool(getattr(sig, "drc_passed", False)),
+            "padCollisions": int(getattr(sig, "pad_collisions", 0)),
+            "viaCollisions": int(getattr(sig, "via_collisions", 0)),
+            "silkCollisions": int(getattr(sig, "silk_collisions", 0)),
+            "insideBoardOutline": bool(getattr(sig, "inside_board_outline", True)),
+            "clearanceMm": round(float(getattr(sig, "clearance_to_nearest_obstacle_mm", 0.0)), 3),
         },
         "bomCsv": bom_csv_text,
         "bomFileName": f"FirstBoard_{re.sub(r'[^a-zA-Z0-9_\u4e00-\u9fa5-]+', '_', board.project_name)}_LCSC_BOM.csv",
+        # 仅传递开源项目页提取的群联系信息；前端还会再次校验 QQ 官方域名。
+        "qqGroups": [
+            {
+                "label": str(group.get("label") or "项目 QQ 交流群"),
+                "url": str(group.get("url") or ""),
+                "number": str(group.get("number") or ""),
+                "source": str(group.get("source") or "立创开源广场项目页"),
+            }
+            for group in getattr(board, "qq_groups", [])
+            if isinstance(group, dict)
+        ],
         "bridgePortStart": PORT_START,
         "bridgePortEnd": PORT_END,
         "bridgeScriptPath": DEFAULT_SKILL_BRIDGE_SCRIPT,
@@ -904,6 +922,7 @@ def generate_interactive_3d_html(
   .status-pass {{ background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(16, 185, 129, 0.42); color: #6ee7b7; }}
   .status-amber {{ background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.45); color: #fde68a; }}
   .status-warn {{ background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.45); color: #fca5a5; }}
+  .status-neutral {{ background: rgba(148, 163, 184, 0.14); border: 1px solid rgba(148, 163, 184, 0.4); color: #e2e8f0; }}
 
   .kpi-row {{ display: flex; gap: 10px; flex-wrap: wrap; }}
   .kpi-chip {{
@@ -1013,6 +1032,84 @@ def generate_interactive_3d_html(
   .rem-icon {{ font-size: 22px; line-height: 1.1; }}
   .rem-title {{ font-size: 13.5px; font-weight: 800; color: #f8fafc; margin-bottom: 3px; }}
   .rem-detail {{ font-size: 12.2px; color: #cbd5e1; }}
+
+  /* ---- 小白三步导览（默认视图） ---- */
+  .beginner-card {{ display: flex; flex-direction: column; gap: 16px; }}
+  .tour {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }}
+  .tour-step {{
+    display: flex; align-items: flex-start; gap: 12px; text-align: left;
+    background: rgba(30, 41, 59, 0.72); color: #e2e8f0;
+    border: 1px solid var(--border-subtle); border-radius: 14px;
+    padding: 14px 16px; cursor: pointer; transition: all 0.18s; font-family: inherit;
+  }}
+  .tour-step:hover {{ border-color: var(--accent-blue); }}
+  .tour-step.active {{
+    background: rgba(16, 185, 129, 0.18); border-color: #34d399;
+    box-shadow: 0 0 22px rgba(16, 185, 129, 0.2);
+  }}
+  .tour-num {{ font-size: 26px; line-height: 1.1; flex-shrink: 0; }}
+  .tour-body strong {{ display: block; font-size: 17px; font-weight: 800; color: #fff; }}
+  .tour-body small {{ display: block; margin-top: 5px; font-size: 13.5px; line-height: 1.55; color: #cbd5e1; }}
+  .tour-status {{
+    font-size: 14.5px; color: #e2e8f0; background: rgba(15, 23, 42, 0.75);
+    border: 1px solid var(--border-subtle); border-radius: 12px; padding: 11px 14px; line-height: 1.6;
+  }}
+  .beginner-card .viewport-3d {{ min-height: 520px; }}
+  .sig-callout {{
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(37, 99, 235, 0.12));
+    border: 1px solid rgba(52, 211, 153, 0.4); border-radius: 14px; padding: 14px 16px;
+  }}
+  .sig-callout-title {{ font-size: 15px; font-weight: 800; color: #6ee7b7; margin-bottom: 6px; }}
+  .sig-callout-body {{ font-size: 14.5px; color: #f1f5f9; line-height: 1.7; overflow-wrap: anywhere; }}
+  .qq-groups {{
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    border: 1px dashed rgba(148, 163, 184, 0.35); border-radius: 13px; padding: 12px 14px;
+  }}
+  .qq-groups[hidden] {{ display: none; }}
+  .qq-title {{ font-size: 13.5px; font-weight: 700; color: #bae6fd; }}
+  .qq-link {{
+    font-size: 13.5px; font-weight: 700; color: #6ee7b7;
+    border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 999px; padding: 5px 12px;
+  }}
+  .qq-number {{
+    font-size: 13.5px; color: #e2e8f0; background: rgba(15, 23, 42, 0.75);
+    border-radius: 999px; padding: 5px 12px;
+  }}
+  [hidden] {{ display: none !important; }}
+
+  /* ---- 进阶操作 / 工程师视图（默认收起） ---- */
+  details.advanced {{
+    border: 1px solid var(--border-subtle); border-radius: 16px;
+    background: rgba(15, 23, 42, 0.55); padding: 6px 16px;
+  }}
+  details.advanced > summary {{
+    cursor: pointer; padding: 13px 4px; font-size: 15px; font-weight: 800;
+    color: #bae6fd; list-style: none;
+  }}
+  details.advanced > summary::-webkit-details-marker {{ display: none; }}
+  details.advanced > summary::before {{ content: "＋ "; color: #34d399; }}
+  details.advanced[open] > summary::before {{ content: "－ "; }}
+  details.advanced > .section-card {{ margin: 14px 0; }}
+  .advanced-grid {{
+    display: grid; grid-template-columns: 340px 1fr; gap: 18px;
+    align-items: start; padding-bottom: 14px;
+  }}
+  @media (max-width: 1180px) {{
+    .advanced-grid {{ grid-template-columns: 1fr; }}
+  }}
+  @media (max-width: 900px) {{
+    .topbar {{ padding: 12px 16px; }}
+    .container {{ padding: 0 14px; margin-top: 16px; }}
+    .section-card {{ padding: 18px 16px; }}
+    .tour {{ grid-template-columns: 1fr; }}
+    .beginner-card .viewport-3d {{ min-height: 400px; }}
+    .plate-tag {{ display: none; }}
+    .bom-table-wrap {{ max-height: 320px; }}
+  }}
+  @media (max-width: 560px) {{
+    .viewport-hint {{ font-size: 11px; left: 8px; right: 8px; text-align: center; }}
+    .tour-body strong {{ font-size: 16px; }}
+  }}
 </style>
 </head>
 <body>
@@ -1031,28 +1128,55 @@ def generate_interactive_3d_html(
       </div>
     </div>
   </div>
-  <div class="bridge-badge" onclick="probeEasyEDABridge(true)" title="点击重新检测本地嘉立创EDA专业版 Bridge 服务 (49620-49629)">
-    <span class="dot-status" id="bridge-dot"></span>
-    <span id="bridge-status-text">检测嘉立创EDA本地桥接...</span>
-  </div>
 </header>
 
 <main class="container">
 
-  <!-- ==================== MODULE A: 3D EXPLODED LAYER STACKUP ==================== -->
-  <section class="section-card">
+  <!-- ==================== MODULE A: 3D 爆炸分层剖视（小白三步导览） ==================== -->
+  <section class="section-card beginner-card">
     <div class="section-header">
       <div class="section-title">
-        <span>🔬 模块 A：真实板框与图元 3D 爆炸分层剖视图</span>
-        <span class="section-tag">7层物理结构零门槛科普</span>
-      </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="mini-btn" onclick="toggleExplodeDemo()">✨ 一键爆炸剖开 / 合拢复原</button>
-        <button class="mini-btn" onclick="focusLayer('all')">👁️ 显示全部 7 层</button>
+        <span>🔍 你的第一块板：先看整体，再拆开，最后找签名</span>
+        <span class="section-tag">三步看懂</span>
       </div>
     </div>
 
-    <div class="stackup-grid">
+    <div class="tour" role="group" aria-label="三步导览">
+      <button type="button" class="tour-step active" id="tour-step-1" onclick="tourStep(1)">
+        <span class="tour-num">①</span>
+        <span class="tour-body"><strong>看整体</strong><small>板子合在一起的样子，就是你拿到手时看到的。</small></span>
+      </button>
+      <button type="button" class="tour-step" id="tour-step-2" onclick="tourStep(2)">
+        <span class="tour-num">②</span>
+        <span class="tour-body"><strong>拆开看看</strong><small>像掰开三明治一样把 7 层拉开，看看里面藏了什么。</small></span>
+      </button>
+      <button type="button" class="tour-step" id="tour-step-3" onclick="tourStep(3)">
+        <span class="tour-num">③</span>
+        <span class="tour-body"><strong>找到我的签名</strong><small>翻到印着你名字的那一面，看清它落在哪里。</small></span>
+      </button>
+    </div>
+
+    <div class="tour-status" id="tour-status">现在看到的是整块板子。按住鼠标拖一拖可以转着看，滚轮可以放大缩小。</div>
+
+    <!-- Center: Interactive CSS3D Vector SVG Viewport（大板图） -->
+    <div class="viewport-3d" id="viewport-3d">
+      <div class="viewport-hint">🖱️ 按住鼠标拖拽 360° 旋转 · 滚轮缩放 · 点击板层可单独聚焦</div>
+
+      <div class="scene-3d" id="scene-3d">
+        {"".join(plates_html_list)}
+      </div>
+    </div>
+
+    <div class="sig-callout" id="sig-callout">
+      <div class="sig-callout-title">✍️ 你的签名</div>
+      <div class="sig-callout-body" id="sig-callout-text">点上面的「③ 找到我的签名」，我带你翻过去看它印在哪一面。</div>
+    </div>
+
+    <div class="qq-groups" id="qq-groups" hidden></div>
+
+    <details class="advanced" id="advanced-3d">
+      <summary>进阶操作 / 工程师视图（旋转视角 · 爆炸间距 · 7 层聚焦 · 阻焊颜色 · 签名实时预览）</summary>
+      <div class="advanced-grid">
       <!-- Left: 7-Layer Stack Selector -->
       <div>
         <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:9px;">
@@ -1063,29 +1187,26 @@ def generate_interactive_3d_html(
         </div>
       </div>
 
-      <!-- Center: Interactive CSS3D Vector SVG Viewport -->
-      <div class="viewport-3d" id="viewport-3d">
-        <div class="viewport-hint">🖱️ 按住鼠标拖拽 360° 旋转 · 滚轮缩放 · 点击板层聚焦</div>
-        <div class="camera-presets">
-          <button class="mini-btn" onclick="setCamera(56, -28, 44, 1.0)">立体轴测</button>
-          <button class="mini-btn" onclick="setCamera(0, 0, 0, 1.06)">正面俯视</button>
-          <button class="mini-btn" onclick="setCamera(180, 0, 0, 1.06)">背面仰视</button>
-          <button class="mini-btn" onclick="setCamera(76, -12, 68, 0.96)">侧面剖视</button>
-        </div>
-
-        <div class="scene-3d" id="scene-3d">
-          {"".join(plates_html_list)}
-        </div>
-      </div>
-
       <!-- Right: Sliders, Live Signature & Layer Science Explanation -->
       <div class="controls-col">
         <div class="ctrl-box">
+          <div class="ctrl-label"><span>🎥 视角预设与一键爆炸</span></div>
+          <div class="btn-row" style="margin-bottom:0;">
+            <button class="mini-btn" onclick="setCamera(56, -28, 0, 1.0)">立体轴测</button>
+            <button class="mini-btn" onclick="setCamera(0, 0, 0, 1.06)">正面俯视</button>
+            <button class="mini-btn" onclick="setCamera(180, 0, 0, 1.06)">背面仰视</button>
+            <button class="mini-btn" onclick="setCamera(76, -12, 68, 0.96)">侧面剖视</button>
+            <button class="mini-btn" onclick="toggleExplodeDemo()">✨ 一键爆炸剖开 / 合拢复原</button>
+            <button class="mini-btn" onclick="focusLayer('all')">👁️ 显示全部 7 层</button>
+          </div>
+        </div>
+
+        <div class="ctrl-box">
           <div class="ctrl-label">
             <span>↕️ 垂直爆炸剖开间距</span>
-            <span class="mono" id="lbl-gap">44 px</span>
+            <span class="mono" id="lbl-gap">0 px</span>
           </div>
-          <input type="range" id="slider-gap" min="0" max="76" value="44" oninput="update3DTransform()" />
+          <input type="range" id="slider-gap" min="0" max="76" value="0" oninput="update3DTransform()" />
 
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
             <div>
@@ -1113,8 +1234,8 @@ def generate_interactive_3d_html(
 
         <div class="ctrl-box">
           <div class="ctrl-label">
-            <span>✍️ 专属零风险丝印签名预览</span>
-            <span style="color:#6ee7b7; font-size:11.5px;">DRC 0 冲突安全坐标</span>
+            <span>✍️ 专属丝印签名预览</span>
+            <span style="color:#6ee7b7; font-size:11.5px;">签名几何预检 · 仅供参考</span>
           </div>
           <input type="text" id="input-sig-text" class="text-input" value="{html.escape(sig.text)}" oninput="updateLiveSignature()" maxlength="32" />
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:9px; font-size:12.5px;">
@@ -1131,15 +1252,35 @@ def generate_interactive_3d_html(
 
         <div class="science-box" id="science-panel">
           <div class="science-title" id="sci-title">💡 1. 顶层丝印层 (Top Silkscreen)</div>
-          <div class="science-stats" id="sci-stats">当前聚焦：白色绝缘油墨层 · 已安全落位专属签名「{html.escape(sig.text)}」</div>
+          <div class="science-stats" id="sci-stats">当前聚焦：白色绝缘油墨层 · 已落位专属签名「{html.escape(sig.text)}」</div>
           <div class="science-desc" id="sci-desc">
-            丝印层只是印在电路板最外表面的<strong>不导电白色树脂油墨</strong>（底下还隔着一层绝缘阻焊漆）。AI 已自动避开所有裸露焊盘与防呆位号计算出最佳空白区坐标
-            <code>({sig.x_mm:.1f}mm, {sig.y_mm:.1f}mm)</code>，放心签上你的大名，<strong>100% 零短路风险</strong>！
+            丝印层只是印在电路板最外表面的<strong>不导电白色树脂油墨</strong>（底下还隔着一层绝缘阻焊漆）。程序已自动避开裸露焊盘与防呆位号，计算出空白区坐标
+            <code>({sig.x_mm:.1f}mm, {sig.y_mm:.1f}mm)</code>；<strong>签名几何预检仅供参考，不阻断导出</strong>，最终请以 EDA 里的 DRC 结果为准。
           </div>
         </div>
       </div>
+      </div>
+    </details>
+  </section>
+
+  <!-- ==================== 板外配件防漏买提醒（小白可见） ==================== -->
+  <section class="section-card">
+    <div class="section-header">
+      <div class="section-title">
+        <span>🎒 别忘了这些：板子以外还要准备的东西</span>
+        <span class="section-tag">防漏买</span>
+      </div>
+    </div>
+    <div style="font-size:13.5px; color:var(--text-muted);">
+      很多新手第一次打板只买了清单里的元件，结果板子焊好却发现缺线材或没刷固件点不亮——下面这些已经帮你排查过了：
+    </div>
+    <div class="reminder-grid">
+      {reminders_html}
     </div>
   </section>
+
+  <details class="advanced" id="advanced-engineer">
+    <summary>进阶操作 / 工程师视图（体检报告 · BOM 焊接清单 · EDA 脚本与下单）</summary>
 
   <!-- ==================== MODULE B: BEGINNER HEALTH REPORT ==================== -->
   <section class="section-card">
@@ -1194,11 +1335,11 @@ def generate_interactive_3d_html(
         {hard_pkgs_html}
       </div>
 
-      <!-- Card 3: AI 3-Tier Silkscreen Protection & DRC -->
+      <!-- Card 3: AI 3-Tier Silkscreen Protection & Signature Geometry Pre-check -->
       <div class="health-card">
-        <div style="font-size:13px; font-weight:700; color:var(--text-muted);">🛡️ AI 丝印三分类保护 & 落签 DRC 校验</div>
-        <div class="status-banner status-pass">
-          ✅ 签名落位 DRC 检测：0 焊盘冲突 · 0 过孔冲突
+        <div style="font-size:13px; font-weight:700; color:var(--text-muted);">🛡️ AI 丝印三分类保护 & 签名几何预检</div>
+        <div class="status-banner status-neutral" id="sig-precheck-banner">
+          🧭 几何预检仅供参考（不阻断导出）· 正在读取预检数据…
         </div>
         <div style="font-size:12.3px; display:flex; flex-direction:column; gap:8px;">
           <div>
@@ -1213,8 +1354,8 @@ def generate_interactive_3d_html(
             <div><strong>🎨 可自由切换纯装饰丝印（{board.silkscreen_summary.decorative_count} 处）</strong></div>
             <div class="silk-pill-wrap">{deco_pills}</div>
           </div>
-          <div style="background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.28); border-radius:9px; padding:7px 10px; color:#a7f3d0;">
-            📍 签名安全区坐标：<code>({sig.x_mm:.2f}mm, {sig.y_mm:.2f}mm)</code> / EDA <code>({sig.x_pro_mil:.1f}mil, {sig.y_pro_mil:.1f}mil)</code>，距最近焊盘/障碍净距 <strong>{sig.clearance_to_nearest_obstacle_mm:.2f}mm</strong>，字高 <strong>{sig.font_size_mm:.2f}mm ≥ 0.8mm</strong> 嘉立创生产规范。
+          <div id="sig-precheck-detail" style="background:rgba(148,163,184,0.1); border:1px solid rgba(148,163,184,0.28); border-radius:9px; padding:7px 10px; color:#e2e8f0;">
+            📍 签名落位坐标：<code>({sig.x_mm:.2f}mm, {sig.y_mm:.2f}mm)</code> / EDA <code>({sig.x_pro_mil:.1f}mil, {sig.y_pro_mil:.1f}mil)</code>，距最近焊盘/障碍净距 <strong>{sig.clearance_to_nearest_obstacle_mm:.2f}mm</strong>，字高 <strong>{sig.font_size_mm:.2f}mm</strong>（常规丝印字高建议 ≥ 0.8mm）。以上只是几何参考，不构成任何安全承诺，导出不受预检结果影响。
           </div>
         </div>
       </div>
@@ -1272,7 +1413,11 @@ def generate_interactive_3d_html(
 
       <!-- Right Column: EasyEDA Bridge Live Action + Soldering Assistant Guide -->
       <div>
-        <div style="font-size:15px; font-weight:800; margin-bottom:10px;">
+        <div class="bridge-badge" onclick="probeEasyEDABridge(true)" title="点击重新检测本地嘉立创EDA专业版 Bridge 服务 (49620-49629)">
+          <span class="dot-status" id="bridge-dot"></span>
+          <span id="bridge-status-text">检测嘉立创EDA本地桥接...</span>
+        </div>
+        <div style="font-size:15px; font-weight:800; margin:10px 0;">
           🔌 嘉立创EDA专业版联动：一键落签 + DRC + 免费打样下单
         </div>
 
@@ -1325,19 +1470,9 @@ def generate_interactive_3d_html(
       </div>
     </div>
 
-    <!-- Off-Board Accessories & Firmware Anti-Omission Section -->
-    <div style="margin-top:22px; padding-top:16px; border-top:1px solid rgba(148,163,184,0.14);">
-      <div style="font-size:15px; font-weight:800; margin-bottom:4px;">
-        🎒 板外配件、线材与固件烧录「防漏买」提醒区
-      </div>
-      <div style="font-size:12.3px; color:var(--text-muted);">
-        很多新手第一次打板只买了 BOM 表里的贴片元件，结果板子焊好却发现缺线材或没刷固件点不亮——AI 已为你自动排查本工程所需周边：
-      </div>
-      <div class="reminder-grid">
-        {reminders_html}
-      </div>
-    </div>
   </section>
+
+  </details>
 
 </main>
 
@@ -1346,7 +1481,10 @@ const FB_CONFIG = {runtime_json};
 let activeBridgePort = null;
 let bridgeEdaConnected = false;
 let currentZoom = 1.0;
+let baseZoom = 1.0;
+let zoomFactor = 1.0;
 let focusedLayerKey = "all";
+const PLATE_WIDTH_PX = {plate_w_px:.0f};
 
 // ---- 3D Stackup Transform & Mouse Drag Orbit ----
 function update3DTransform() {{
@@ -1376,8 +1514,16 @@ function setCamera(rx, rz, gap, zoom) {{
   document.getElementById("slider-rx").value = rx;
   document.getElementById("slider-rz").value = rz;
   document.getElementById("slider-gap").value = gap;
-  currentZoom = zoom || 1.0;
+  zoomFactor = zoom || 1.0;
+  currentZoom = baseZoom * zoomFactor;
   update3DTransform();
+}}
+
+function computeBaseZoom() {{
+  const vp = document.getElementById("viewport-3d");
+  const avail = Math.max(220, (vp && vp.clientWidth ? vp.clientWidth : window.innerWidth) - 56);
+  baseZoom = Math.max(0.42, Math.min(1.0, avail / PLATE_WIDTH_PX));
+  currentZoom = baseZoom * zoomFactor;
 }}
 
 function toggleExplodeDemo() {{
@@ -1415,11 +1561,182 @@ function focusLayer(layerKey, evt) {{
     const info = FB_CONFIG.layers[focusedLayerKey];
     if (info) {{
       titleEl.textContent = `💡 ${{info.index}}. ${{info.name}}`;
-      statsEl.textContent = `${{info.conductive ? "⚡ 导电层（走线与焊盘）" : "🛡️ 非导电绝缘层（安全无短路风险）"}} · ${{info.stats}}`;
+      statsEl.textContent = `${{info.conductive ? "⚡ 导电层（走线与焊盘）" : "🛡️ 非导电绝缘层（不导电）"}} · ${{info.stats}}`;
       descEl.textContent = info.science;
     }}
   }}
   update3DTransform();
+}}
+
+// ---- 小白三步导览：看整体 / 拆开看看 / 找到我的签名 ----
+function markTourStep(step) {{
+  [1, 2, 3].forEach((n) => {{
+    const btn = document.getElementById("tour-step-" + n);
+    if (btn) btn.classList.toggle("active", n === step);
+  }});
+}}
+
+function setTourStatus(text) {{
+  const el = document.getElementById("tour-status");
+  if (el) el.textContent = text;
+}}
+
+function tourStep(step) {{
+  const gapEl = document.getElementById("slider-gap");
+  const rxEl = document.getElementById("slider-rx");
+  const rzEl = document.getElementById("slider-rz");
+
+  if (step === 2) {{
+    // ② 拆开看看：直接调用原有的爆炸剖开功能
+    if (parseFloat(gapEl.value || "0") <= 12) toggleExplodeDemo();
+    rxEl.value = 58;
+    rzEl.value = -30;
+    zoomFactor = 0.92;
+    focusLayer("all");
+    setTourStatus("现在把 7 层拉开了：最外面两层是白字丝印，往里是彩色保护漆，再往里才是真正通电的铜线。");
+  }} else if (step === 3) {{
+    focusSignature();
+    return;
+  }} else {{
+    // ① 看整体：合拢 + 显示全部 7 层
+    gapEl.value = 0;
+    rxEl.value = 56;
+    rzEl.value = -28;
+    zoomFactor = 1.0;
+    focusLayer("all");
+    setTourStatus("现在看到的是整块板子。按住鼠标拖一拖可以转着看，滚轮可以放大缩小。");
+  }}
+  currentZoom = baseZoom * zoomFactor;
+  update3DTransform();
+  markTourStep(step);
+}}
+
+function focusSignature() {{
+  const sideEl = document.getElementById("sel-sig-side");
+  const side = sideEl ? sideEl.value : (FB_CONFIG.signature.side || "top");
+  const layerKey = side === "bottom" ? "bottom_silk" : "top_silk";
+  const gapEl = document.getElementById("slider-gap");
+  const rxEl = document.getElementById("slider-rx");
+  const rzEl = document.getElementById("slider-rz");
+
+  gapEl.value = 0;
+  rxEl.value = side === "bottom" ? 180 : 0;
+  rzEl.value = 0;
+  zoomFactor = 1.12;
+  currentZoom = baseZoom * zoomFactor;
+
+  if (focusedLayerKey !== layerKey) focusLayer(layerKey);
+
+  const textEl = document.getElementById("sig-callout-text");
+  if (textEl) {{
+    const text = FB_CONFIG.signature.text || "";
+    const sideLabel = side === "bottom" ? "背面（底层丝印）" : "正面（顶层丝印）";
+    textEl.textContent = "签名文字：「" + text + "」｜印在：" + sideLabel + "｜坐标：(" + FB_CONFIG.signature.xMm + "mm, " + FB_CONFIG.signature.yMm + "mm)";
+  }}
+  setTourStatus("已经翻到印着你签名的那一面，并把其他层调暗了。签名几何预检仅供参考，不阻断导出。");
+  markTourStep(3);
+  update3DTransform();
+}}
+
+// ---- 签名几何预检：中性/警告显示，失败时绝不显示绿色通过样式 ----
+function renderSignaturePrecheck() {{
+  const banner = document.getElementById("sig-precheck-banner");
+  if (!banner) return;
+  const sig = (typeof FB_CONFIG !== "undefined" && FB_CONFIG && FB_CONFIG.signature) ? FB_CONFIG.signature : {{}};
+  const toNum = (value) => (typeof value === "number" && isFinite(value)) ? value : null;
+  const pick = (camel, snake) => (sig[camel] !== undefined ? sig[camel] : sig[snake]);
+  const pad = toNum(pick("padCollisions", "pad_collisions"));
+  const via = toNum(pick("viaCollisions", "via_collisions"));
+  const silk = toNum(pick("silkCollisions", "silk_collisions"));
+  const passedRaw = pick("drcPassed", "drc_passed");
+  const passed = (typeof passedRaw === "boolean") ? passedRaw : null;
+
+  const counts = [pad, via, silk].filter((v) => v !== null);
+  const total = counts.reduce((acc, v) => acc + v, 0);
+  const hasCounts = counts.length > 0;
+  const failed = passed === false || (hasCounts && total > 0);
+
+  banner.classList.remove("status-pass", "status-amber", "status-warn", "status-neutral");
+  if (failed) {{
+    banner.classList.add("status-warn");
+    const parts = [];
+    if (pad !== null) parts.push("焊盘冲突 " + pad);
+    if (via !== null) parts.push("过孔冲突 " + via);
+    if (silk !== null) parts.push("丝印冲突 " + silk);
+    const detail = (hasCounts && total > 0)
+      ? "：" + parts.join(" · ")
+      : " · 预检未通过，未检出几何冲突";
+    banner.textContent = "⚠️ 几何预检提示（仅供参考，不阻断导出）" + detail;
+  }} else if (hasCounts) {{
+    banner.classList.add("status-neutral");
+    banner.textContent = "🧭 几何预检仅供参考（不阻断导出）· 当前未检出冲突";
+  }} else {{
+    banner.classList.add("status-neutral");
+    banner.textContent = "🧭 几何预检仅供参考（不阻断导出）· 暂无预检数据";
+  }}
+}}
+
+// ---- 可选 QQ 交流群（安全 DOM 创建，绝不使用 innerHTML） ----
+const QQ_ALLOWED_HOSTS = ["qm.qq.com", "jq.qq.com", "qun.qq.com"];
+
+function safeQqUrl(value) {{
+  if (typeof value !== "string") return "";
+  const raw = value.trim();
+  if (!raw) return "";
+  let parsed;
+  try {{
+    parsed = new URL(raw);
+  }} catch (_e) {{
+    return "";
+  }}
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+  if (QQ_ALLOWED_HOSTS.indexOf(parsed.hostname.toLowerCase()) === -1) return "";
+  return parsed.href;
+}}
+
+function renderQqGroups() {{
+  const box = document.getElementById("qq-groups");
+  if (!box) return;
+  const raw = Array.isArray(FB_CONFIG.qqGroups)
+    ? FB_CONFIG.qqGroups
+    : (Array.isArray(window.FB_QQ_GROUPS) ? window.FB_QQ_GROUPS : []);
+  box.textContent = "";
+  const nodes = [];
+
+  raw.forEach((item) => {{
+    if (!item || typeof item !== "object") return;
+    const url = safeQqUrl(item.url);
+    const number = typeof item.number === "number" ? String(item.number) : (typeof item.number === "string" ? item.number.trim() : "");
+    const label = (typeof item.label === "string" && item.label.trim()) ? item.label.trim() : "QQ交流群";
+    if (url) {{
+      const link = document.createElement("a");
+      link.className = "qq-link";
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = label;
+      nodes.push(link);
+      return;
+    }}
+    if (number) {{
+      // 纯群号只做文本展示，绝不生成 href
+      const span = document.createElement("span");
+      span.className = "qq-number";
+      span.textContent = "QQ群：" + number;
+      nodes.push(span);
+    }}
+  }});
+
+  if (!nodes.length) {{
+    box.hidden = true;
+    return;
+  }}
+  const title = document.createElement("div");
+  title.className = "qq-title";
+  title.textContent = "一起交流：";
+  box.appendChild(title);
+  nodes.forEach((node) => box.appendChild(node));
+  box.hidden = false;
 }}
 
 // Drag & wheel interaction on 3D viewport
@@ -1455,7 +1772,8 @@ function focusLayer(layerKey, evt) {{
   vp.addEventListener("wheel", (e) => {{
     e.preventDefault();
     const delta = e.deltaY > 0 ? -0.07 : 0.07;
-    currentZoom = Math.max(0.55, Math.min(2.1, currentZoom + delta));
+    zoomFactor = Math.max(0.55, Math.min(2.1, zoomFactor + delta));
+    currentZoom = baseZoom * zoomFactor;
     update3DTransform();
   }}, {{ passive: false }});
 }})();
@@ -1490,7 +1808,7 @@ function buildDynamicBridgeJs(triggerOrder) {{
     `const sigPrim = await eda.pcb_PrimitiveString.create(${{layerId}}, ${{sig.xProMil}}, ${{sig.yProMil}}, ${{JSON.stringify(text)}}, "default", ${{sig.fontSizeProMil}}, ${{sig.strokeWidthProMil}}, 5, ${{sig.rotationDeg}}, false, 0, ${{isMirror}}, false);`,
     'const drcPassed = await eda.pcb_Drc.check(true, true, false);',
     triggerOrder ? 'let orderTriggered = false;\\nif (drcPassed) {{ orderTriggered = await eda.pcb_ManufactureData.placePcbOrder(true); }}' : 'const orderTriggered = false;',
-    'eda.sys_Message.showToastMessage(drcPassed ? "✅ FirstBoard 专属签名写入成功，DRC 0 冲突！" : "⚠️ DRC 检查存在告警，请查看面板");',
+    'eda.sys_Message.showToastMessage(drcPassed ? "✅ FirstBoard 专属签名写入成功，EDA DRC 检查通过！" : "⚠️ DRC 检查存在告警，请查看面板");',
     'return {{ ok: true, layerCount: (layers || []).length, signaturePlaced: Boolean(sigPrim), drcPassed, orderTriggered }};'
   ].join("\\n");
 }}
@@ -1648,8 +1966,16 @@ async function copyBridgeScript() {{
 }}
 
 // Initialize on load
-update3DTransform();
+computeBaseZoom();
+tourStep(1);
+updateLiveSignature();
+renderSignaturePrecheck();
+renderQqGroups();
 probeEasyEDABridge(false);
+window.addEventListener("resize", () => {{
+  computeBaseZoom();
+  update3DTransform();
+}});
 </script>
 </body>
 </html>

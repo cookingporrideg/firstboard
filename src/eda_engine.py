@@ -367,6 +367,7 @@ class ParsedBoard:
     silkscreen_summary: Optional[SilkscreenAuditSummary] = None
     signature: Optional[SignaturePlacement] = None
     off_board_reminders: List[Dict[str, str]] = field(default_factory=list)
+    qq_groups: List[Dict[str, Any]] = field(default_factory=list)
 
     def local_mm_to_raw(self, x_mm: float, y_mm: float) -> Tuple[float, float]:
         """Convert normalized local (x_mm, y_mm) [Y-down] back to native file coordinates."""
@@ -408,6 +409,7 @@ class ParsedBoard:
             "soldering": asdict(self.soldering) if self.soldering else None,
             "silkscreen_summary": asdict(self.silkscreen_summary) if self.silkscreen_summary else None,
             "signature": asdict(self.signature) if self.signature else None,
+            "qq_groups": self.qq_groups,
         }
 
 

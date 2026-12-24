@@ -36,7 +36,7 @@ GET /api/health
 {
   "service": "firstboard-web-agent",
   "status": "ok",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "sessions": 0,
   "worker_count": 1
 }
@@ -111,16 +111,16 @@ GET /api/sessions/{id}
 
 直到 `busy=false`，再根据实际 `state`、`error`、`report` 汇报。`busy=true` 时再次发送调整消息，服务会记录该消息并回复等待提示，不会把它作为下一任务排队；应先等本轮结束再发。
 
-## 7. Web 严格执行策略
+## 7. Web 严格候选策略与参考性 DRC
 
 Web 会话执行时固定：
 
 - `strict_pick=true`：`candidates` 中选中的工程若没有可下载、可解析的 PCB 图元，流水线直接报错并停止，不会顺延到其他候选或替换为其他工程；用户需要重新选择候选后再生成。
-- `require_safe_signature=true`：本地几何避障预检未通过时，在导出前停止；不会产出签名工程、3D 工作台或 BOM。报告中的 `execution_policy` 会记录这两个策略值。
+- `require_safe_signature=false`：本地几何预检仅作参考，不阻断签名工程、3D 工作台或 BOM 的导出；报告仍如实记录 `drc_passed` 和碰撞计数。
 
 CLI 的默认值不同：`strict_pick=false` 时首选候选不可解析会尝试顺延；`require_safe_signature=false` 时即使本地 `drc_passed=false` 仍可能导出并如实标记。详细 CLI 行为见 [COMMANDS.md](COMMANDS.md)。
 
-`preferred_side`/“印背面/印正面”是首选落签面；实际落面取决于安全区求解结果，最终以 `report.stage3_eda_audit.signature.side` 为准。若最终几何预检失败，Web 会停止导出并提示调整签名或丝印面。
+`preferred_side`/“印背面/印正面”是首选落签面；实际落面取决于安全区求解结果，最终以 `report.stage3_eda_audit.signature.side` 为准。几何预检失败也会在报告和界面中提示，但默认不阻断导出。
 
 ## 8. 产物端点与隔离
 

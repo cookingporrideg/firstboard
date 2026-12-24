@@ -5,9 +5,13 @@
     messages: $("messages"), input: $("message-input"), send: $("send-button"), busy: $("busy"),
     state: $("state-badge"), connection: $("connection"), projects: $("projects-view"), workbench: $("workbench-view"),
     candidates: $("candidates"), candidateSection: $("candidates-section"), welcome: $("welcome-card"),
-    seed: $("seed-card"), config: $("config-section"), error: $("error-card"), run: $("run-button")
+    seed: $("seed-card"), config: $("config-section"), error: $("error-card"), run: $("run-button"),
+    pickHint: $("pick-hint"), details: $("personalize-details")
   };
-  const stateLabels = { idle: "等待灵感", discovering: "识别检索中", awaiting_choice: "等待选方案", ready: "等待生成", running: "工具执行中", completed: "本轮已完成", error: "需要处理" };
+  const stateLabels = {
+    idle: "等你发消息", discovering: "正在找方案", awaiting_choice: "等你选一个", ready: "可以生成了",
+    running: "正在生成", completed: "已经做好", error: "需要处理"
+  };
   let session = null;
   let polling = false;
   let activeTab = "projects";
@@ -22,10 +26,35 @@
     return data;
   }
 
+  /** 只接受 http/https，避免把奇怪协议写进 href。 */
+  function safeUrl(value) {
+    if (typeof value !== "string") return "";
+    const raw = value.trim();
+    if (!raw) return "";
+    try {
+      const parsed = new URL(raw, window.location.origin);
+      return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : "";
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  function safeQqUrl(value) {
+    const url = safeUrl(value);
+    if (!url) return "";
+    try {
+      const parsed = new URL(url);
+      const host = parsed.hostname.toLowerCase();
+      return ["qm.qq.com", "jq.qq.com", "qun.qq.com"].includes(host) ? parsed.href : "";
+    } catch (_error) {
+      return "";
+    }
+  }
+
   function setConnection(ok, text) {
-    ui.connection.innerHTML = "";
+    ui.connection.classList.toggle("off", !ok);
+    ui.connection.textContent = "";
     const dot = document.createElement("i");
-    if (!ok) dot.style.background = "#ef8c7c";
     ui.connection.append(dot, document.createTextNode(text));
   }
 
@@ -33,6 +62,7 @@
     try {
       session = await api("/api/sessions", { method: "POST", body: "{}" });
       setConnection(true, "本地运行");
+      if (ui.details) ui.details.open = false;
       render();
     } catch (error) {
       setConnection(false, "连接失败");
@@ -83,7 +113,7 @@
   }
 
   function renderMessages(messages) {
-    ui.messages.innerHTML = "";
+    ui.messages.textContent = "";
     for (const message of messages) {
       const row = document.createElement("div");
       row.className = `message ${message.role} ${message.kind || "text"}`;
@@ -102,8 +132,57 @@
     ui.messages.scrollTop = ui.messages.scrollHeight;
   }
 
+  /** 读取候选的可选 QQ 群字段；没有就返回空，绝不编造。 */
+  function readQqGroups(project) {
+    const links = [];
+    const numbers = [];
+    const pushLink = (value) => {
+      const url = safeQqUrl(value);
+      if (url && !links.includes(url)) links.push(url);
+    };
+    const pushNumber = (value) => {
+      const text = typeof value === "number" ? String(value) : (typeof value === "string" ? value.trim() : "");
+      if (text && !numbers.includes(text)) numbers.push(text);
+    };
+
+    if (Array.isArray(project.qq_group_links)) project.qq_group_links.forEach(pushLink);
+    if (Array.isArray(project.qq_group_numbers)) project.qq_group_numbers.forEach(pushNumber);
+    if (Array.isArray(project.qq_groups)) {
+      for (const group of project.qq_groups) {
+        if (!group || typeof group !== "object") continue;
+        if (group.url) pushLink(group.url);
+        if (group.number && !group.url) pushNumber(group.number);
+      }
+    }
+    return { links, numbers };
+  }
+
+  function renderQqRow(project) {
+    const { links, numbers } = readQqGroups(project);
+    if (!links.length && !numbers.length) return null;
+
+    const row = document.createElement("div");
+    row.className = "candidate-qq";
+    for (const url of links) {
+      const link = document.createElement("a");
+      link.className = "qq-link";
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "QQ交流群";
+      row.appendChild(link);
+    }
+    for (const number of numbers) {
+      const text = document.createElement("span");
+      text.className = "qq-number";
+      text.textContent = `QQ群：${number}`;
+      row.appendChild(text);
+    }
+    return row;
+  }
+
   function renderCandidates(snapshot) {
-    ui.candidates.innerHTML = "";
+    ui.candidates.textContent = "";
     for (const project of snapshot.candidates) {
       const card = document.createElement("article");
       card.className = `candidate${snapshot.selection_confirmed && snapshot.config.pick_index === project.index ? " selected" : ""}`;
@@ -131,7 +210,8 @@
       meta.textContent = `${project.author || "未知作者"} · ${project.eda_origin === "pro" ? "嘉立创EDA专业版" : "嘉立创EDA标准版"}`;
       const stats = document.createElement("div");
       stats.className = "candidate-stats";
-      [`完整度 ${Math.round(project.completeness_score || 0)}`, `BOM ${project.bom_count || 0}`, `板外提醒 ${project.extra_parts.length}`].forEach((value) => {
+      const extraParts = Array.isArray(project.extra_parts) ? project.extra_parts : [];
+      [`完整度 ${Math.round(project.completeness_score || 0)}`, `BOM ${project.bom_count || 0}`, `板外提醒 ${extraParts.length}`].forEach((value) => {
         const chip = document.createElement("span"); chip.textContent = value; stats.appendChild(chip);
       });
       body.append(title, meta, stats);
@@ -140,8 +220,12 @@
       }
       const parts = document.createElement("div");
       parts.className = "candidate-parts";
-      parts.textContent = project.extra_parts.length ? `别漏买：${project.extra_parts.slice(0, 2).map((p) => p.name).join("、")}` : (project.firmware_count ? `含 ${project.firmware_count} 项固件/源码附件` : "原帖含工程与复刻资料，请核对开源协议");
+      parts.textContent = extraParts.length
+        ? `别漏买：${extraParts.slice(0, 2).map((p) => p.name).join("、")}`
+        : (project.firmware_count ? `含 ${project.firmware_count} 项固件/源码附件` : "原帖含工程与复刻资料，请核对开源协议");
       body.appendChild(parts);
+      const qqRow = renderQqRow(project);
+      if (qqRow) body.appendChild(qqRow);
       const footer = document.createElement("div"); footer.className = "candidate-footer";
       const link = document.createElement("a"); link.href = project.url; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "查看原帖 ↗";
       const choose = document.createElement("button"); choose.type = "button"; choose.className = "button button-secondary";
@@ -158,22 +242,27 @@
     ui.state.textContent = stateLabels[session.state] || session.state;
     ui.state.className = `state-badge${session.busy ? " busy-state" : ""}${session.state === "error" ? " error-state" : ""}`;
     ui.busy.hidden = !session.busy;
-    ui.welcome.hidden = session.candidates.length > 0 || session.state === "discovering";
+    const hasCandidates = session.candidates.length > 0;
+    ui.welcome.hidden = hasCandidates || session.state === "discovering";
     ui.seed.hidden = !session.seed;
     if (session.seed) {
       $("seed-name").textContent = session.seed.inferred_project_name;
       $("seed-detail").textContent = (session.seed.visual_traits || []).slice(0, 2).join("；") || (session.seed.visual_tags || []).join(" · ");
-      $("backend-badge").textContent = session.seed.llm_backend;
+      const backend = session.seed.llm_backend || "";
+      $("backend-badge").textContent = backend ? `识别方式：${backend}` : "";
+      $("backend-badge").hidden = !backend;
     }
-    ui.candidateSection.hidden = session.candidates.length === 0;
-    ui.config.hidden = session.candidates.length === 0;
-    $("match-mode").textContent = session.search?.fallback_mode ? "同外观 / 同玩法近似 Top 3" : `匹配词：${session.search?.matched_query || "自动识别"}`;
+    ui.candidateSection.hidden = !hasCandidates;
+    if (ui.pickHint) ui.pickHint.hidden = !hasCandidates || session.selection_confirmed;
+    // 选中候选之后才出现生成与个性化设置，避免一上来就堆参数。
+    ui.config.hidden = !hasCandidates || !session.selection_confirmed;
+    $("match-mode").textContent = session.search?.fallback_mode ? "没有一模一样的，给你找了长得像的" : `按「${session.search?.matched_query || "自动识别"}」找到的`;
     renderCandidates(session);
     if (document.activeElement !== $("signature-input")) $("signature-input").value = session.config.signature_text;
     $("side-input").value = session.config.preferred_side;
     $("decorative-input").checked = session.config.keep_decorative;
     ui.run.disabled = session.busy || !session.selection_confirmed;
-    ui.run.textContent = session.report ? "按当前设置重新生成" : "开始生成";
+    ui.run.textContent = session.report ? "按当前设置再生成一次" : "开始生成";
     ui.error.hidden = !session.error;
     $("error-text").textContent = session.error || "";
     const selected = session.candidates[session.config.pick_index];
@@ -215,8 +304,15 @@
   ui.input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(ui.input.value); }
   });
-  document.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => sendMessage(button.dataset.prompt)));
-  $("new-session").addEventListener("click", () => { session = null; ui.messages.innerHTML = ""; createSession(); });
+  document.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => {
+    if (button.dataset.fill === "true") {
+      ui.input.value = button.dataset.prompt || "";
+      ui.input.focus();
+      return;
+    }
+    sendMessage(button.dataset.prompt);
+  }));
+  $("new-session").addEventListener("click", () => { session = null; ui.messages.textContent = ""; createSession(); });
   $("tab-projects").addEventListener("click", () => switchTab("projects"));
   $("tab-workbench").addEventListener("click", () => switchTab("workbench"));
   $("apply-config").addEventListener("click", async () => {

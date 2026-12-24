@@ -92,7 +92,7 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\firstboard.py web --host 127.0
 D:\Software\Miniconda\python.exe D:\AI\firstboard\firstboard.py web --host 127.0.0.1 --port 0
 ```
 
-`--host` 默认 `127.0.0.1`，`--port` 默认 `8765`（`0` 表示自动分配），`--open` 默认关闭。只有显式传入 `--allow-remote` 才能绑定非回环地址；本 Skill 默认保持回环使用，不暴露本地端口。Web 执行固定 `strict_pick=true` 与 `require_safe_signature=true`：选中工程无图元会失败并要求重选，本地签名几何预检失败会停止导出。Web 的 3D 工作台在受限 iframe/CSP 中运行，不会自动下单。完整契约、健康检查和会话轮询方式见 [WEB_API.md](WEB_API.md)。实际可用的参数以 `web --help` 为准。
+`--host` 默认 `127.0.0.1`，`--port` 默认 `8765`（`0` 表示自动分配），`--open` 默认关闭。只有显式传入 `--allow-remote` 才能绑定非回环地址；本 Skill 默认保持回环使用，不暴露本地端口。Web 执行固定 `strict_pick=true` 与 `require_safe_signature=false`：选中工程无图元会失败并要求重选，但本地签名几何预检只作参考，不阻断导出。Web 的 3D 工作台在受限 iframe/CSP 中运行，不会自动下单。完整契约、健康检查和会话轮询方式见 [WEB_API.md](WEB_API.md)。实际可用的参数以 `web --help` 为准。
 
 ## 4. 本次运行的产物
 
@@ -113,7 +113,7 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\firstboard.py web --host 127.0
 
 - `agent`、`llm_backend`、`execution_policy`：`execution_policy` 记录本次 `strict_pick` 与 `require_safe_signature`。
 - `stage1_seed`：发现模式存在，包含 `source_type`、识别名称、检索词、视觉标签等。
-- `stage2_oshwhub`：发现模式存在，包含 `fallback_mode`、`fallback_notice`、`matched_query`、`candidate_count`、`selected_project`。本地工程模式为 `null`。
+- `stage2_oshwhub`：发现模式存在，包含 `fallback_mode`、`fallback_notice`、`matched_query`、`candidate_count`、`selected_project`。`selected_project.qq_groups` 保存项目页真实 QQ 群链接/群号；只有群号时不生成邀请链接。本地工程模式为 `null`。
 - `stage3_eda_audit`：包含 `source_format`、`source_path`、`project_name`、`author`、`dimensions_mm`、`copper_layers`、`counts`、`free_sample`、`soldering`、`silkscreen_summary`、`signature`。
 - `stage4_deliverables`：包含 `run_dir`、`workbench_3d_html`、`lcsc_bom_csv`、`signed_project_path`、`off_board_reminders_count`、`lcsc_bom_portal`、`jlc_soldering_tool_menu`、`easyeda_bridge`、`report_json`。
 
@@ -121,7 +121,7 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\firstboard.py web --host 127.0
 
 1. **联网与模型**：`llm_backend` 为 `builtin_hardware_lexicon` 或带 `->fallback:builtin_hardware_lexicon` 时，只说明语义识别使用了内置规则。`stage2_oshwhub.fallback_mode=true` 时，候选是外观/玩法近似项目，不是 100% 同款；要原样带出 `fallback_notice` 的含义。
 2. **候选完整性**：`stage2_oshwhub.selected_project` 是实际选中工程；`candidate_count` 是候选数量，不等于全部都可下载、可解析。CLI 默认可能顺延；Web 固定 `strict_pick=true`，不会替换选中工程，无图元时需用户重选。
-3. **签名**：`stage3_eda_audit.signature` 的 `text`、`side`、`x_mm`、`y_mm`、`drc_passed`、`pad_collisions`、`via_collisions`、`silk_collisions`、`inside_board_outline` 是本地解析和几何检查结果。`signature.drc_passed` 不是嘉立创EDA 客户端在线 DRC 的结果。CLI 默认 `require_safe_signature=false`，即使 `drc_passed=false` 仍可能导出并在报告中如实标记；Web 固定 `true`，预检失败会停止导出签名工程、3D 工作台和 BOM。
+3. **签名**：`stage3_eda_audit.signature` 的 `text`、`side`、`x_mm`、`y_mm`、`drc_passed`、`pad_collisions`、`via_collisions`、`silk_collisions`、`inside_board_outline` 是本地解析和几何检查结果。`signature.drc_passed` 不是嘉立创EDA 客户端在线 DRC 的结果。CLI 与 Web 默认均为 `require_safe_signature=false`，本地几何预检仅供参考，即使 `drc_passed=false` 也继续导出签名工程、3D 工作台和 BOM，并在报告中如实标记。
 4. **免费券与焊接**：`free_sample`、`soldering` 是体检/建议，不替代嘉立创下单页的优惠券条件和结算价格。
 5. **EDA Bridge**：`stage4_deliverables.easyeda_bridge` 中有 `bridge_running`、`eda_connected`、`port`、`message` 等状态。`bridge_running=true` 只表示 Bridge 服务在跑；只有 `eda_connected=true` 才能说已与 EDA 窗口连接。当前 `run` 只读取并记录 Bridge 状态，不据报告声称已经在线写入签名、执行 EDA DRC 或拉起下单。
 6. **装饰丝印**：检查实际导出文件是否隐藏纯装饰项；参数已给出不自动等于所有格式都已生效。`silkscreen_summary` 中可核对分类计数。
@@ -169,4 +169,4 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\firstboard.py web --host 127.0
 用户：重新开始
 ```
 
-注意：对话里“第 2 个”面向用户展示顺序；CLI 的 `--pick` 是 0 起，所以第二个对应 `--pick 1`。Web 的状态取值、候选/消息字段、报告 DTO 与产物地址见 [WEB_API.md](WEB_API.md)。Web 固定 `strict_pick=true`：选中的候选无可用图元时生成失败并保留重选机会，不会替换成其他工程；固定 `require_safe_signature=true`：本地几何预检失败会停止导出。签名的“背面/正面”是首选面，最终看 `report.signature.side`；“隐藏装饰”是否在所选格式生效也要看实际产物。仅修改签名、面或装饰设置不会自动产出新报告，需发送“重新生成”。
+注意：对话里“第 2 个”面向用户展示顺序；CLI 的 `--pick` 是 0 起，所以第二个对应 `--pick 1`。Web 的状态取值、候选/消息字段、报告 DTO 与产物地址见 [WEB_API.md](WEB_API.md)。Web 固定 `strict_pick=true`：选中的候选无可用图元时生成失败并保留重选机会，不会替换成其他工程；默认 `require_safe_signature=false`：本地几何预检只作参考，不阻断导出。签名的“背面/正面”是首选面，最终看 `report.signature.side`；“隐藏装饰”是否在所选格式生效也要看实际产物。仅修改签名、面或装饰设置不会自动产出新报告，需发送“重新生成”。

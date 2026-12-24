@@ -225,9 +225,9 @@ Stage 1 的关键结构字段：
 | 编号 | 核心目标 | 权重 | 可核验指标（目标值） | 验证命令 / 产物 |
 |---|---|---:|---|---|
 | **G1** | 多源种草理解与语义反推 | **15%** | ① B 站固定样例 `BV1VP4y1x7A3` 的 `source_type=bilibili`，抓取到标题与 UP 主；② 该样例从 UP 主置顶评论提取出 `oshwhub.com/EZIOPQR/nixie_clock_ultimate`，并进入 `direct_oshwhub_urls`；③ 无项目名的「透明小方块 + 棱镜 + 太空人 + 天气」描述反推出 `HoloCubic` / `透明小电视`；④ 「磁悬浮 + 沙漏 + 辉光」被标记为复合冷门需求，`is_compound_novel=true` | `python firstboard.py run --input ...`；查看报告 `stage1_seed`；运行 [tests/test_stage1_2.py](../tests/test_stage1_2.py) |
-| **G2** | 真同款匹配、视觉软兜底与防漏买 | **20%** | ① B 站辉光钟与 HoloCubic 两个正常案例 `fallback_mode=false`；② HoloCubic 选中项目名含 `HoloCubic` 或 `小电视`，`off_board_reminders_count ≥ 2` 且出现分光棱镜/屏幕类防漏买提示；③ 跨界幻想案例 `fallback_mode=true`，返回最多 Top 3 且每项含 `similarity_reason`；④ 明确提示「未找到 100% 同款」，不使用电路拓扑作为推荐主依据；⑤ 附件/固件/外壳线索被带入报告和 3D 工作台 | 查看报告 `stage2_oshwhub`、`stage4_deliverables.off_board_reminders_count` 与 HTML 防漏买区（内部模型字段 `board.off_board_reminders`）；核对 `src/oshwhub.py` 检索日志与 [tests/test_stage1_2.py](../tests/test_stage1_2.py) |
+| **G2** | 真同款匹配、视觉软兜底与防漏买 | **20%** | ① B 站辉光钟与 HoloCubic 两个正常案例 `fallback_mode=false`；② HoloCubic 选中项目名含 `HoloCubic` 或 `小电视`，`off_board_reminders_count ≥ 2` 且出现分光棱镜/屏幕类防漏买提示；③ 跨界幻想案例 `fallback_mode=true`，返回最多 Top 3 且每项含 `similarity_reason`；④ 明确提示「未找到 100% 同款」，不使用电路拓扑作为推荐主依据；⑤ 附件/固件/外壳线索被带入报告和 3D 工作台；⑥ 项目页明确给出的 QQ 邀请链接或群号进入 `qq_groups`、候选与报告，无链接时不得伪造 | 查看报告 `stage2_oshwhub`、`stage4_deliverables.off_board_reminders_count` 与 HTML 防漏买区（内部模型字段 `board.off_board_reminders`）；核对 `src/oshwhub.py` 检索日志与 [tests/test_stage1_2.py](../tests/test_stage1_2.py) |
 | **G3** | 真实 EDA 离线工程解析与无损回写 | **20%** | ① 官方样例 `samples/eprj3_official_demo`（`.eprj3` 目录）与 `samples/eprj3_official_demo.epro2`（ZIP）都被识别并解析出 **37.47mm × 23.88mm、2 层、12 个元件**；② `.epro2` 的 `ticket` 最终一致性去重生效；③ 两份输入均生成签名工程，重解析后签名仍在、原工程文件仍可读；④ 输出路径为副本，不覆盖 `samples/` 原件 | `python firstboard.py run --project-file samples/eprj3_official_demo ...`；`... --project-file samples/eprj3_official_demo.epro2 ...`；运行 [tests/test_stage3_4.py](../tests/test_stage3_4.py) 中的解析/回写测试 |
-| **G4** | 丝印三分类保护与安全落签 | **15%** | ① 官方样例的 12 处功能丝印全部标记为 `locked_functional`；② B 站辉光钟样例保留 `BY PQR` 为 `author_attribution`，功能丝印 23 处不被隐藏；③ 正常案例 `drc_passed=true`、`pad_collisions=0`、`via_collisions=0`、`silk_collisions=0`、`inside_board_outline=true`、字体 ≥ 0.8mm；④ 极密小板找不到安全位时返回真实 `drc_passed=false`，在线下单分支被拦截而不是伪造通过；⑤ `--hide-decorative` 不影响锁定功能丝印和作者署名 | 查看报告 `stage3_eda_audit.silkscreen_summary/signature`；运行 [tests/test_stage3_4.py](../tests/test_stage3_4.py) 的三分类与 DRC 测试；在线时核对 `eda.pcb_Drc.check(true, true, false)` |
+| **G4** | 丝印三分类保护与签名几何参考 | **15%** | ① 官方样例的 12 处功能丝印全部标记为 `locked_functional`；② B 站辉光钟样例保留 `BY PQR` 为 `author_attribution`，功能丝印 23 处不被隐藏；③ 正常样本记录 `drc_passed`、碰撞计数与板框状态作为参考；④ 找不到理想签名位时如实返回 `drc_passed=false`，但仍导出签名副本、3D 和 BOM，不阻断复刻；⑤ `--hide-decorative` 不影响锁定功能丝印和作者署名 | 查看报告 `stage3_eda_audit.silkscreen_summary/signature`；运行 [tests/test_stage3_4.py](../tests/test_stage3_4.py) 的三分类与 DRC 测试；在线时核对 `eda.pcb_Drc.check(true, true, false)` |
 | **G5** | 小白教育型 3D 交付与配单材料 | **15%** | ① 生成的 HTML 含 L1–L7 七个中文层名、专属签名、`bom.szlcsc.com` 入口和「焊接辅助工具」指引；② BOM CSV 为 UTF-8-SIG，含 `Comment/Designator/Footprint/LCSC Part #/Quantity/Manufacturer/Manufacturer Part/FirstBoard Soldering Advice`；③ 正常样例均能判定免费打样券资格，HoloCubic 样例为 43.91×39.00mm、2 层且符合；④ 3D 工作台离线打开可切换层、拖动爆炸间距、显示体检卡与提醒；⑤ 签名工程和 `*_e2e_report.json` 同目录可追溯 | 打开 `output/.../*_3d_workbench.html`；检查 `*_bom_lcsc.csv`；运行 [tests/test_e2e.py](../tests/test_e2e.py) 与 [tests/test_stage3_4.py](../tests/test_stage3_4.py) 的产物生成测试 |
 | **G6** | CLI、Bridge 与多模型协同可复验 | **15%** | ① `python firstboard.py doctor` 正常退出并输出 Python、模型后端、EDA/Bridge 状态；② Bridge 在线时能完成工程/图层查询、写签名、DRC、`placePcbOrder(true)`、`placeComponentsOrder(true)` 的调用链；离线时可生成并可复制完整 JS；③ 使用同一个固定案例集，通过 3 个环境变量切换 DeepSeek、Qwen、GLM、Kimi、MiniMax、OpenAI、Gemini 和本地 LM Studio，逐家生成报告；④ 报告中的 `llm_backend` 指向实际配置的 OpenAI 兼容端点，不出现静默回退标记；⑤ API Key 不出现在报告和 HTML | `python firstboard.py doctor`；按第 6 节切换环境变量并运行四个固定案例；查看 `runtime/model_eval/<provider>/.../*_e2e_report.json` 和汇总 CSV |
 
@@ -236,7 +236,7 @@ Stage 1 的关键结构字段：
 - **G1**：看懂「视频里是什么」，并能把置顶评论里的开源链接直接接上。
 - **G2**：找得到就找真同款；找不到就诚实说明，并按小白感知的视觉/玩法给出最多 Top 3。
 - **G3**：吃的是真 `.eprj3` / `.epro2` / 图元 JSON，不是示意图；回写是副本追加，不是破坏式重画。
-- **G4**：用户签名不碰焊盘、过孔、已有丝印和板边；DRC 不通过就暂停下单。
+- **G4**：功能丝印与作者署名优先保护；签名几何预检只作参考，不阻断开源项目复刻与导出。
 - **G5**：交付不是一份文字建议，而是可打开的 3D 工作台、可上传的 BOM 和可导入的工程。
 - **G6**：模型可换、EDA 可离线、每步有结构化证据。
 
@@ -364,7 +364,7 @@ python firstboard.py run `
 **异常边界**
 
 - 该案例的验收重点是**软兜底行为的诚实性和相似理由**，不是要求 3 个候选都实现同一个幻想功能。
-- 若近似候选板卡是极小高密度板，即使经过 `0.8mm` 细网格的放宽搜索仍找不到无碰撞签名空位，报告中会得到 `drc_passed=false`。这时在线下单分支必须被 DRC 拦截，正确动作是建议换板边/换板或缩小签名，而不是把 DRC 状态改成 true。该场景下的签名失败属于安全降级，不影响 C3 对视觉检索的判定。
+- 若近似候选板卡是极小高密度板，即使经过 `0.8mm` 细网格的放宽搜索仍找不到无碰撞签名空位，报告中会得到 `drc_passed=false`。此时仍生成签名副本、3D 工作台和 BOM，预检状态只作参考，不影响 C3 对视觉检索的判定；当前版本不做更细致的 DRC 处理，也不把状态改成 true。
 - `tests/test_stage1_2.py` 的检索级断言以「`fallback_mode=true` 且返回 3 个候选」为固定样例判据；若平台候选数量本身不足，报告应记录真实数量，不伪造第 3 条。
 
 ### 5.5 案例 4（专业版离线工程）：官方 `.eprj3` / `.epro2`

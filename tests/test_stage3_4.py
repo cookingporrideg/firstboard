@@ -222,6 +222,10 @@ class TestFirstBoardStage3And4(unittest.TestCase):
         self.assertTrue(board.signature.inside_board_outline)
 
         demo_html_path = os.path.join(OUTPUT_DIR, "demo_board_3d.html")
+        board.qq_groups = [
+            {"label": "项目 QQ 交流群", "url": "https://qm.qq.com/q/FirstBoardDemo", "number": "123456789", "source": "测试项目页"},
+            {"label": "备用 QQ 群", "url": "", "number": "927298543", "source": "测试项目页"},
+        ]
         demo_bom_path = os.path.join(OUTPUT_DIR, "demo_board_bom_lcsc.csv")
         signed_json_path = os.path.join(OUTPUT_DIR, "demo_board_signed.json")
 
@@ -261,6 +265,12 @@ class TestFirstBoardStage3And4(unittest.TestCase):
         self.assertIn("placePcbOrder(true)", html_content)
         self.assertIn("placeComponentsOrder(true)", html_content)
         self.assertIn("焊接辅助工具", html_content)
+        self.assertIn('"qqGroups"', html_content)
+        self.assertIn("https://qm.qq.com/q/FirstBoardDemo", html_content)
+        self.assertIn("927298543", html_content)
+        self.assertIn("function tourStep", html_content)
+        self.assertIn('id="advanced-3d"', html_content)
+        self.assertIn("不阻断导出", html_content)
 
         # Validate generated LCSC BOM CSV format
         csv_text = export_lcsc_bom_csv(board)

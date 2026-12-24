@@ -16,7 +16,7 @@
    原生解析嘉立创EDA专业版 `.eprj3` / `.epro2` / `.epcb2` 与立创开源广场底层 PCB 图元 JSON：
    - 自动核验**嘉立创免费打样券条件**（板框 `≤ 100mm × 100mm` 且 `1~2 层`）；
    - 扫描全部元件封装（`0201 / 0402 / QFN / BGA / 0.5mm FPC / 16P Type-C`），给出手焊友好度或嘉立创 SMT 贴片建议；
-   - **AI 丝印三分类保护**：强制锁定 `R1/U1/GND/+/-` 等功能防呆丝印、礼貌保留原作者开源署名、允许自由开关纯装饰丝印，并在空白安全区几何避障求解落位小白专属纪念签名（焊盘/过孔/走线/锁定丝印 **DRC 0 冲突**），支持无损回写工程或通过 `easyeda-bridge`（端口 `49620-49629`）在线执行 `pcb_PrimitiveString.create` + `pcb_Drc.check`。
+   - **AI 丝印三分类保护**：强制锁定 `R1/U1/GND/+/-` 等功能防呆丝印、礼貌保留原作者开源署名、允许自由开关纯装饰丝印，并在空白区进行几何避障落位（本地预检仅供参考，不阻断导出），支持无损回写工程或通过 `easyeda-bridge`（端口 `49620-49629`）在线执行 `pcb_PrimitiveString.create` + `pcb_Drc.check`。
 4. **阶段四：7 层 3D 爆炸剖视科普 + 嘉立创一站式交付工作台 (`src/visualizer_3d.py`)**
    生成零外部依赖的独立交互式 HTML5 工作台：
    - **7 层真实几何 3D 爆炸分层剖视图**：拖动滑块从上到下剖开 `顶层丝印层 → 顶层阻焊层 → 顶层铜箔层 → FR-4 绝缘芯板 → 底层铜箔层 → 底层阻焊层 → 底层丝印层`，高亮展示个人签名位并直观解释为何改丝印绝不会短路电路；
@@ -89,6 +89,7 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\tests\test_e2e.py
 D:\Software\Miniconda\python.exe D:\AI\firstboard\tests\test_agent.py
 D:\Software\Miniconda\python.exe D:\AI\firstboard\tests\test_pipeline_policies.py
 D:\Software\Miniconda\python.exe D:\AI\firstboard\tests\test_web.py
+D:\Software\Miniconda\python.exe D:\AI\firstboard\tests\test_qq_groups.py
 D:\Software\Miniconda\python.exe D:\AI\firstboard\tests\test_skill.py
 ```
 
@@ -107,9 +108,8 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\.agents\skills\firstboard\scri
 
 ## 当前状态
 
-- **已完成（v1.1 AI Agent 形态）**：新增本地 Web 多轮对话 Agent、显式会话状态机、Top 3 候选确认、签名/丝印面/装饰策略调整、单 worker 异步执行、独立运行目录、产物白名单与沙箱预览；新增标准 Agent Skill 及 API/CLI 参考。Web 默认严格候选确认与安全签名门禁，不自动下单。
-
-
+- **已完成（v1.1 AI Agent 形态）**：新增本地 Web 多轮对话 Agent、显式会话状态机、Top 3 候选确认、签名/丝印面/装饰策略调整、单 worker 异步执行、独立运行目录、产物白名单与沙箱预览；新增标准 Agent Skill 及 API/CLI 参考。Web 默认严格候选确认，不自动下单。
+- **已完成（v1.2 小白体验与复刻优先）**：首页改为三步简易引导，3D 默认提供“看整体 / 拆开看看 / 找签名”导览，复杂参数收进进阶区；开源项目页中的真实 QQ 邀请链接或群号进入候选、报告和 3D 展示；DRC/签名几何预检只作参考，不再阻断导出。
 - **已完成（初版 MVP v1.0）**：
   - 阶段一至阶段四全链路代码实现与 `firstboard.py` CLI 统一编排；
   - 兼容嘉立创EDA专业版 `.eprj3`（解包目录）、`.epro2`（ZIP 归档）、`.epcb2`（`ticket` 最终一致性日志）与立创开源广场在线 PCB 图元 JSON；
@@ -133,6 +133,9 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\.agents\skills\firstboard\scri
 - **Antigravity（v1.1 Web Agent 集成）**：新增 `src/agent.py` 多轮状态机、`src/web_server.py` 本地 HTTP/API 安全边界、`web/` 对话与 3D 工作台前端，并为 Web 执行加入严格候选和安全签名门禁。
 - **Antigravity 子智能体（Architecture / Skill Review）**：只读复核会话状态机、候选静默替换与安全签名风险、Skill 触发和渐进披露契约。
 - **DSH（v1.1，`dsh-baton` + Qoder CN DeepSeek-Flash）**：在 `.agents/skills/firstboard/` 独立写入边界内实现标准 `SKILL.md`、CLI/API references 与离线校验脚本，并同步真实 API 安全头与产物端点。
+
+- **Antigravity（v1.2 后端与集成）**：实现非阻断 DRC 默认策略、真实 QQ 群链接/群号提取与全链路展示、CLI/报告字段、官方域名校验、Git 基线与回归测试。
+- **DSH（v1.2，`dsh-baton` + Qoder CN MiniMax-M4）**：负责 `web/` 与 `src/visualizer_3d.py` 小白化改版，完成三步首页、可选个性化设置、3D 三步导览、进阶折叠区、动态几何预检与 QQ 群安全 DOM 展示。
 
 ---
 
@@ -165,6 +168,7 @@ D:\AI\firstboard\
 │   ├── test_agent.py               # 多轮状态机、改签名重跑与错误降级测试
 │   ├── test_pipeline_policies.py   # Web 严格候选与安全签名门禁测试
 │   ├── test_web.py                 # HTTP 契约、CSP/Origin/Host 与请求体边界测试
+│   ├── test_qq_groups.py           # QQ 邀请链接/纯群号提取、恶意域名排除与报告注入测试
 │   └── test_skill.py               # 标准 Skill 与 API 文档契约测试
 └── output\                         # 生成的 3D 交互 HTML 工作台、立创商城 BOM CSV、签名工程与验收 JSON
 ```
@@ -179,3 +183,5 @@ D:\AI\firstboard\
 - 2026-12-24　升级 v1.1：补齐本地 Web 多轮对话 Agent 与标准 Agent Skill；新增严格候选/安全签名策略、沙箱 3D 预览、异步单 worker、独立运行目录及 Agent/Web/Skill 自动化测试，修复磁盘报告缺少 `report_json` 自指字段的问题。
 
 - 2026-12-24　真实浏览器验收通过：HoloCubic 第 1 候选从描述检索到安全签名与 7 层 3D/BOM 全流程一次成功；修复 Web 沙箱 Bridge 初始化探测造成的 CSP 噪音，并在完成消息中明确首选丝印面与实际安全落面。
+
+- 2026-12-24　升级 v1.2：默认 DRC/签名几何预检仅提示不阻断导出；新增开源项目 QQ 邀请链接/群号提取与展示；M4 完成小白三步首页、3D 导览和进阶折叠区；通过真实浏览器交互验收并建立本地 Git 版本基线。

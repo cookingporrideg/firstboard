@@ -80,7 +80,7 @@ class FirstBoardHTTPServer(ThreadingHTTPServer):
 
 
 class FirstBoardRequestHandler(BaseHTTPRequestHandler):
-    server_version = "FirstBoard/1.1"
+    server_version = "FirstBoard/1.2"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args) -> None:
@@ -97,7 +97,7 @@ class FirstBoardRequestHandler(BaseHTTPRequestHandler):
                 return
             path = urlsplit(self.path).path
             if path == "/api/health":
-                self._send_json(200, {"service": "firstboard-web-agent", "status": "ok", "version": "1.1.0", "sessions": self.store.count(), "worker_count": 1})
+                self._send_json(200, {"service": "firstboard-web-agent", "status": "ok", "version": "1.2.0", "sessions": self.store.count(), "worker_count": 1})
                 return
             if path.startswith("/api/sessions/"):
                 parts = path.strip("/").split("/")

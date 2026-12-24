@@ -116,6 +116,9 @@ class FirstBoardAgent:
             "similarity_reason": project.similarity_reason,
             "extra_parts": [p.to_dict() for p in project.extra_parts[:4]],
             "firmware_count": len(project.firmware_attachments),
+            "qq_groups": [g.to_dict() for g in project.qq_groups],
+            "qq_group_links": [g.url for g in project.qq_groups if g.url],
+            "qq_group_numbers": [g.number for g in project.qq_groups if g.number],
         }
 
     def snapshot(self) -> Dict[str, Any]:
@@ -337,7 +340,7 @@ class FirstBoardAgent:
                 output_dir=run_output,
                 discovery=self._discovery,
                 strict_pick=True,
-                require_safe_signature=True,
+                require_safe_signature=False,
             )
             with self._lock:
                 self.report = report
@@ -346,12 +349,20 @@ class FirstBoardAgent:
                 signature = (report.get("stage3_eda_audit") or {}).get("signature") or {}
                 actual_side = "背面 / Bottom" if signature.get("side") == "bottom" else "正面 / Top"
                 preferred_side = "背面" if self._config.preferred_side == "bottom" else "正面"
+                qq_groups = selected.get("qq_groups") or []
+                qq_links = [group.get("url") for group in qq_groups if group.get("url")]
+                qq_numbers = [group.get("number") for group in qq_groups if group.get("number") and not group.get("url")]
+                qq_notice = ""
+                if qq_links or qq_numbers:
+                    bits = qq_links + [f"群号 {number}" for number in qq_numbers]
+                    qq_notice = "项目 QQ 交流群：" + "；".join(bits)
                 self._add_message(
                     "assistant",
-                    "本轮已生成并完成结构校验。\n"
+                    "本轮已生成，产物已保存；签名几何预检仅供参考，不阻断导出。\n"
                     f"项目：{selected.get('name') or '本地 EDA 工程'}\n"
-                    f"签名：{signature.get('text', self._config.signature_text)}｜本地几何避障预检：{'通过' if signature.get('drc_passed') else '需复核'}\n"
-                    f"实际落面：{actual_side}（首选{preferred_side}；密集板会按安全位置调整）\n\n"
+                    f"签名：{signature.get('text', self._config.signature_text)}｜本地几何避障预检：{'通过' if signature.get('drc_passed') else '仅供参考，未通过也已导出'}\n"
+                    f"实际落面：{actual_side}（首选{preferred_side}；密集板会按安全位置调整）\n"
+                    f"{qq_notice}\n\n"
                     "右侧可打开 7 层 3D 工作台，并下载立创商城 BOM 与 JSON 报告。还可以继续输入「签名改成 xxx」「印背面」，再说「重新生成」。",
                     kind="result",
                 )

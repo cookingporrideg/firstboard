@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 from src.agent import FirstBoardAgent
 from src.ingest import HardwareSeed
-from src.oshwhub import OshwProject, OshwSearchResult
+from src.oshwhub import OshwProject, OshwSearchResult, QQGroupContact
 
 
 def project(idx: int) -> OshwProject:
@@ -24,6 +24,7 @@ def project(idx: int) -> OshwProject:
         project_uuid=f"uuid-{idx}", name=f"测试透明小电视 {idx}", url=f"https://oshwhub.com/demo/p{idx}",
         cover_url="", author="Tester", author_username="tester", license="CC-BY-SA", views=10, likes=2, stars=3,
         completeness_score=80 + idx, bom_count=12,
+        qq_groups=[QQGroupContact(url="https://qm.qq.com/q/FirstBoardDemo", number="123456789")] if idx == 2 else [],
     )
 
 
@@ -70,6 +71,8 @@ class TestFirstBoardAgent(unittest.TestCase):
         snap = self.agent.handle_message("透明方块里有个太空人", background=False)
         self.assertEqual(snap["state"], "awaiting_choice")
         self.assertEqual(len(snap["candidates"]), 3)
+        self.assertEqual(snap["candidates"][1]["qq_group_links"], ["https://qm.qq.com/q/FirstBoardDemo"])
+        self.assertEqual(snap["candidates"][1]["qq_group_numbers"], ["123456789"])
         self.assertFalse(snap["selection_confirmed"])
 
         snap = self.agent.handle_message("开始生成", background=False)
@@ -88,7 +91,7 @@ class TestFirstBoardAgent(unittest.TestCase):
         self.assertEqual(call["preferred_side"], "bottom")
         self.assertFalse(call["keep_decorative"])
         self.assertTrue(call["strict_pick"])
-        self.assertTrue(call["require_safe_signature"])
+        self.assertFalse(call["require_safe_signature"])
         self.assertEqual(len(snap["report"]["stage4_deliverables"]), 0, "公开 DTO 不应泄露本机路径")
         self.assertTrue(self.agent.artifact_path("workbench").is_file())
         self.assertIsNone(self.agent.artifact_path("unknown"))

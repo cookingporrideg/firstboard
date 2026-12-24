@@ -171,6 +171,22 @@ def enrich_board_with_oshwhub_context(
             }
         )
 
+    if proj.qq_groups:
+        board.qq_groups = [group.to_dict() for group in proj.qq_groups]
+        group_bits = []
+        for group in proj.qq_groups:
+            if group.url:
+                group_bits.append(group.url + (f"（群号 {group.number}）" if group.number else ""))
+            elif group.number:
+                group_bits.append(f"群号 {group.number}（项目页未提供邀请链接）")
+        prepended.append(
+            {
+                "icon": "💬",
+                "title": "项目 QQ 交流群（来自开源项目页）",
+                "detail": "；".join(group_bits),
+            }
+        )
+
     for ep in proj.extra_parts:
         title = f"板外必配防漏买：{ep.name}（{ep.category}）"
         if title not in existing_titles:
@@ -370,7 +386,7 @@ def run_firstboard_pipeline(
     bridge_status = engine.bridge.get_status(timeout=0.2).to_dict()
 
     report: Dict[str, Any] = {
-        "agent": "FirstBoard (一板成真) v1.1",
+        "agent": "FirstBoard (一板成真) v1.2",
         "llm_backend": seed.llm_backend if seed else llm.active_backend,
         "execution_policy": {"strict_pick": strict_pick, "require_safe_signature": require_safe_signature},
         "stage1_seed": seed.to_dict() if seed else None,
@@ -468,6 +484,12 @@ def _print_pipeline_summary(rep: Dict[str, Any]) -> None:
         sel = s2.get("selected_project") or {}
         print(f"🔎 [阶段2 开源匹配] {mode_str} -> 《{sel.get('name', '')}》 (作者: {sel.get('author', '')})")
         print(f"   开源广场链接 : {sel.get('url', '')} | 新手完整度: {sel.get('completeness_score', 0)}/100")
+        for group in sel.get("qq_groups") or []:
+            if group.get("url"):
+                suffix = f"（群号 {group['number']}）" if group.get("number") else ""
+                print(f"   QQ交流群    : {group['url']}{suffix}")
+            elif group.get("number"):
+                print(f"   QQ交流群    : 群号 {group['number']}（原帖未提供邀请链接）")
         if s2.get("fallback_notice"):
             print(f"   兜底提示     : {s2['fallback_notice']}")
 

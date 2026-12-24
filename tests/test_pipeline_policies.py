@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Web 严格候选与安全签名校验策略测试。"""
+"""Web 严格候选与默认非阻断 DRC 策略测试。"""
 
 from __future__ import annotations
 
@@ -33,21 +33,38 @@ class TestPipelinePolicies(unittest.TestCase):
             self.assertEqual(acquire.call_args.args[0].project_uuid, "uuid-1")
             engine_cls.return_value.analyze_and_sign.assert_not_called()
 
-    def test_unsafe_signature_stops_before_any_export(self) -> None:
+    def test_drc_precheck_does_not_block_export_by_default(self) -> None:
         board = MagicMock()
         board.off_board_reminders = []
+        board.source_format = "json"
         board.summary_dict.return_value = {"signature": {"drc_passed": False, "pad_collisions": 1, "via_collisions": 0, "silk_collisions": 0}}
         engine = MagicMock()
         engine.analyze_and_sign.return_value = board
+        engine.bridge.get_status.return_value.to_dict.return_value = {}
         with tempfile.TemporaryDirectory() as tmp, \
              patch("firstboard.LLMAdapter", return_value=MagicMock(active_backend="mock")), \
              patch("firstboard.FirstBoardEDAEngine", return_value=engine), \
              patch("firstboard.export_signed_project") as export, \
              patch("firstboard.generate_interactive_3d_html") as generate:
+            report = run_firstboard_pipeline(project_file="mock.json", output_dir=tmp)
+            export.assert_called_once()
+            generate.assert_called_once()
+            self.assertFalse(report["execution_policy"]["require_safe_signature"])
+            self.assertFalse(report["stage3_eda_audit"]["signature"]["drc_passed"])
+
+    def test_optional_strict_signature_gate_is_preserved(self) -> None:
+        board = MagicMock()
+        board.off_board_reminders = []
+        board.summary_dict.return_value = {"signature": {"drc_passed": False, "pad_collisions": 1}}
+        engine = MagicMock()
+        engine.analyze_and_sign.return_value = board
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch("firstboard.LLMAdapter", return_value=MagicMock(active_backend="mock")), \
+             patch("firstboard.FirstBoardEDAEngine", return_value=engine), \
+             patch("firstboard.export_signed_project") as export:
             with self.assertRaisesRegex(RuntimeError, "已停止导出"):
                 run_firstboard_pipeline(project_file="mock.json", output_dir=tmp, require_safe_signature=True)
             export.assert_not_called()
-            generate.assert_not_called()
 
     def test_input_modes_are_mutually_exclusive(self) -> None:
         with self.assertRaises(ValueError):

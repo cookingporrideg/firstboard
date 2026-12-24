@@ -28,7 +28,7 @@ description: FirstBoard（一板成真）硬件复刻工作流：把短视频、
    - 联网发现：`run --input "<链接/分享文本/描述/本地视频>" --signature "<签名>"`；候选序号用 `--pick`（0 起）。CLI 默认允许在首选工程无可用图元时顺延；Web 会话固定严格选择，不替换所选工程。实际结果以报告为准。
    - Web 会话：启动 `web`，创建 session，通过消息驱动发现、选候选、改签名/面、装饰丝印开关、生成和状态查询。
 3. **读取真实结果**：CLI 读取本次 `run_dir` 的 `*_e2e_report.json`；Web 读取 `GET /api/sessions/{id}` 的 `report` 与 `artifacts`，公开 `report` 不含本机交付物路径，产物通过 `artifacts` URL 获取。核对候选、签名、产物和错误，不要只凭终端退出码或页面状态下结论。完整参数、报告字段和多轮示例见 [COMMANDS.md](references/COMMANDS.md)。
-4. **汇报与交付**：回答实际命中的工程（或“近似推荐”）、用户要求的签名是否落在期望面、是否 DRC 碰撞为 0、生成的文件路径，以及仍未完成的联网/EDA 动作。候选选择、签名内容和面、装饰开关的后续调整，优先走 Web 多轮指令。
+4. **汇报与交付**：回答实际命中的工程（或“近似推荐”）、签名文本与实际落面、本地几何预检状态（仅供参考）、生成的文件路径，以及项目页真实提供的 QQ 群链接/群号和仍未完成的联网/EDA 动作。
 
 ## 离线降级与结果口径
 
@@ -36,7 +36,8 @@ description: FirstBoard（一板成真）硬件复刻工作流：把短视频、
 - **发现模式的网络边界**：`--input` 的平台抓取（B 站/公众号）和立创开源广场检索、工程下载需要外网；抖音分享文本和模糊描述可本地清洗，但后续仍要联网检索/下载，本地视频抽帧后也要联网匹配。
 - **LLM 降级不是整条流水线离线**：`llm_backend` 显示 `builtin_hardware_lexicon` 或 `...->fallback:builtin_hardware_lexicon` 时，只表示语义识别改用内置规则；不能据此声称本轮联网检索成功。网络失败时如实报告错误，可改用已有本地工程或已生成的工作台，不把旧产物写成新一轮结果。
 - **候选真实性**：`stage2_oshwhub.fallback_mode=true` 表示未命中完全同款，展示的是按视觉/玩法近似的候选；必须按“近似推荐”报告，并带出 `fallback_notice`。CLI 默认（`strict_pick=false`）下，`--pick` 是首选序号，若该工程缺少可解析公开图元会顺延或补充检索，实际选择以 `selected_project` 为准；Web 固定 `strict_pick=true`，选中工程无可用图元时直接失败并要求重选，绝不顺延或换成其他工程。
-- **签名真实性**：`--side`/“印背面”是首选落签面，密集板可能落到另一安全面；以 `stage3_eda_audit.signature.side` 和坐标为准。`signature.drc_passed` 及碰撞计数来自本地几何检查，不等同于嘉立创EDA 客户端执行的在线 DRC。CLI 默认不强制安全签名（`require_safe_signature=false`），`drc_passed=false` 仍可能导出并须如实标记；Web 固定 `require_safe_signature=true`，本地几何预检失败即停止导出签名工程、3D 工作台和 BOM，且不得声称可安全打样。
+- **签名真实性**：`--side`/“印背面”是首选落签面，密集板可能落到另一安全面；以 `stage3_eda_audit.signature.side` 和坐标为准。`signature.drc_passed` 及碰撞计数来自本地几何检查，不等同于嘉立创EDA 客户端执行的在线 DRC。CLI 与 Web 默认均为 `require_safe_signature=false`：本地预检只作参考，即使 `drc_passed=false` 也继续导出并如实标记，不阻断复刻流程。
+- **QQ 群真实性**：`selected_project.qq_groups` 只保存开源项目页明确给出的 QQ 邀请链接或群号。链接在候选卡片、完成消息和 3D 页面中展示；只有群号时如实写“未提供邀请链接”，绝不按群号猜测或拼接跳转地址。
 - **EDA 在线状态与 Web 隔离**：区分 `bridge_running`（Bridge 服务已起）与 `eda_connected`（EDA 窗口已连接）。当前 `run` 只生成本地签名副本、3D 工作台和报告，并记录 Bridge 状态，不因报告里存在脚本或 Bridge 在线就声称已在线写签、跑 EDA DRC 或拉起下单。Web 的 3D 工作台在 iframe 中加载，sandbox 不含 `allow-same-origin`，响应 CSP 设 `connect-src 'none'` 和 `form-action 'none'`，不能连接会话 API 或 EDA Bridge；整套 Web 流程也不会自动下单。
 - **装饰丝印**：`--hide-decorative`/“隐藏装饰丝印”可能只在支持的导出格式生效；原生 `.eprj3/.epro2/.epcb2` 导出路径以实际产物为准，功能丝印和作者署名仍应保留。
 

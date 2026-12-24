@@ -25,11 +25,13 @@ FirstBoard (一板成真) — 阶段二：立创开源广场真实检索与详�
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -127,6 +129,19 @@ class ExtraPartHint:
 
 
 @dataclass
+class QQGroupContact:
+    """开源项目页面明确提供的 QQ 群邀请链接或群号。"""
+
+    label: str = "项目 QQ 交流群"
+    url: str = ""
+    number: str = ""
+    source: str = "立创开源广场项目页"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class OshwProject:
     """立创开源广场真实项目解析结果。"""
 
@@ -160,6 +175,7 @@ class OshwProject:
     completeness_score: float = 0.0
     fallback_mode: bool = False
     similarity_reason: str = ""
+    qq_groups: List[QQGroupContact] = field(default_factory=list)
 
     @property
     def title(self) -> str:
@@ -335,6 +351,51 @@ def _extract_external_code_links(plain_text: str) -> List[str]:
             if u not in found:
                 found.append(u)
     return found[:8]
+
+
+def _extract_qq_group_contacts(plain_text: str) -> List[QQGroupContact]:
+    """只提取项目页真实给出的 QQ 群链接/群号；绝不按群号伪造邀请链接。"""
+    if not plain_text:
+        return []
+    plain_text = html.unescape(plain_text)
+    contacts: List[QQGroupContact] = []
+    seen_urls = set()
+    seen_numbers = set()
+    url_pattern = re.compile(r"https?://(?:qm|jq|qun)\.qq\.com/[^\s<>\"'，。；】）]+", re.I)
+    number_pattern = re.compile(
+        r"(?:QQ\s*(?:交流群|群)|Q\s*群|交流群|群号)\s*(?:号|号码)?\s*(?:为|是)?\s*[:：#＃]?\s*([1-9][0-9]{4,11})(?![0-9])",
+        re.I,
+    )
+
+    for match in url_pattern.finditer(plain_text):
+        url = match.group(0).rstrip(").,;，。；]")
+        if url.startswith("http://"):
+            url = "https://" + url[len("http://"):]
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if host not in {"qm.qq.com", "jq.qq.com", "qun.qq.com"}:
+            continue
+        if host == "qm.qq.com" and not (parts.path.startswith("/q/") or parts.path == "/cgi-bin/qm/qr"):
+            continue
+        if host == "jq.qq.com" and "k=" not in parts.query:
+            continue
+        if url in seen_urls:
+            continue
+        seen_urls.add(url)
+        line_start = plain_text.rfind("\n", 0, match.start()) + 1
+        context = plain_text[line_start:match.start()]
+        number_matches = list(number_pattern.finditer(context))
+        number = number_matches[-1].group(1) if number_matches else ""
+        if number:
+            seen_numbers.add(number)
+        contacts.append(QQGroupContact(url=url, number=number))
+
+    for match in number_pattern.finditer(plain_text):
+        number = match.group(1)
+        if number not in seen_numbers:
+            seen_numbers.add(number)
+            contacts.append(QQGroupContact(number=number))
+    return contacts[:4]
 
 
 def _extract_extra_parts(
@@ -680,6 +741,7 @@ class OshwHubClient:
         full_plain = f"{res.get('name', '')}\n{intro}\n{plain_body}"
 
         external_links = _extract_external_code_links(full_plain)
+        qq_groups = _extract_qq_group_contacts(full_plain)
         extra_parts = _extract_extra_parts(full_plain, all_attachments, bom_rows)
 
         rep_cost_obj = res.get("reproduction_cost")
@@ -729,6 +791,7 @@ class OshwHubClient:
             firmware_attachments=firmware_attachments,
             all_attachments=all_attachments,
             external_code_links=external_links,
+            qq_groups=qq_groups,
             reproduction_cost_cny=rep_cost,
             completeness_score=completeness,
         )
