@@ -52,6 +52,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/cargo-rust.ps1 build
 # 产物：target/release/firstboard.exe
 ```
 
+## Agent API 控制面（v1.4）
+
+`/api/v1/agents` 是面向外部程序的结构化控制面，复用同一 `AgentSession`、单 worker 与 RustPipeline，不另写执行引擎：
+
+- `POST /api/v1/agents` 创建 Agent；响应含 `agent_id/control/allowed_actions`。
+- `discoveries` 异步发现；`selection` 按当前候选 UUID/序号明确选择；`configuration` 更新签名与丝印偏好。
+- `executions` 异步执行；状态接口必须轮询至 `busy=false`，成功只看 `state=completed`。
+- `messages` 提供自然语言兼容控制；`artifacts/{kind}` 下载白名单产物；`reset` 重置会话。
+- `X-FirstBoard-Token` 与 Bearer 二选一；本地默认无 token，可用 `FIRSTBOARD_API_TOKEN` 显式配置，远程未配置时自动生成。
+- 原 `/api/sessions` 保留给 Web 前端，外部自动化不依赖中文指令解析。
+
+OpenAPI 契约：`api/openapi.json`；独立客户端：`scripts/firstboard_api_client.py`；实测说明：`docs/AGENT_API.md`。
+
 ## 不变的兼容契约
 
 - `doctor/run/web` 三种入口。

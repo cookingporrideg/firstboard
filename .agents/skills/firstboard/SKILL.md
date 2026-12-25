@@ -32,6 +32,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\firstboard\scripts\car
 
 发布使用 `build --release -p firstboard-cli`，产物为 `target/release/firstboard.exe`。Rust 架构见项目 `docs/RUST_ARCHITECTURE.md`；原 Python `firstboard.py` 仅作 v1.2 参考实现。
 
+### 通过 API 控制 Agent（优先用于自动化）
+
+启动 Web 后使用 `/api/v1/agents`：创建 Agent → `discoveries` → 轮询候选 → `selection`（优先 project_uuid）→ `configuration` → `executions` → 轮询完成 → `artifacts/{kind}`。长任务 202 仅表示接受，必须轮询 `busy=false` 且检查 `state/error`。token 使用 `X-FirstBoard-Token` 或 Bearer，环境变量为 `FIRSTBOARD_API_TOKEN`。
+
+项目提供标准库客户端 `scripts/firstboard_api_client.py`、OpenAPI 3.1 `api/openapi.json` 和完整指南 `docs/AGENT_API.md`。API 不会自动写 EDA 或下单，不把几何预检当制造保证。
+
 ## 执行步骤
 
 1. **先确认环境**：运行 `doctor`，记录模型后端、嘉立创EDA 是否被检测到、Bridge 是否正在运行。Web 模式按 [WEB_API.md](references/WEB_API.md) 启动并请求 `GET /api/health`，确认服务可达后再创建会话。

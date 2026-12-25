@@ -1,11 +1,11 @@
-use crate::agent::{AgentEngine, AgentSession};
+use crate::agent::{AgentEngine, AgentSession, ConfigurationPatch, ControlError};
 use anyhow::{anyhow, Result};
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{from_fn, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -107,6 +107,17 @@ impl IntoResponse for ApiError {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
+        .route("/api/v1/health", get(v1_health))
+        .route("/api/v1/openapi.json", get(v1_openapi))
+        .route("/api/v1/agents", post(v1_create_agent))
+        .route("/api/v1/agents/{id}", get(v1_get_agent))
+        .route("/api/v1/agents/{id}/discoveries", post(v1_discover))
+        .route("/api/v1/agents/{id}/selection", post(v1_select))
+        .route("/api/v1/agents/{id}/configuration", patch(v1_configure))
+        .route("/api/v1/agents/{id}/executions", post(v1_execute))
+        .route("/api/v1/agents/{id}/messages", post(v1_message))
+        .route("/api/v1/agents/{id}/reset", post(v1_reset))
+        .route("/api/v1/agents/{id}/artifacts/{kind}", get(v1_artifact))
         .route("/api/health", get(health))
         .route("/api/sessions", post(create_session))
         .route("/api/sessions/{id}", get(get_session))
@@ -131,13 +142,393 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+fn v1_auth(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+    check_host(state, headers)?;
+    if let Some(expected) = &state.api_token {
+        let header_token = headers
+            .get("x-firstboard-token")
+            .and_then(|v| v.to_str().ok());
+        let bearer_token = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "));
+        let provided = header_token.or(bearer_token);
+        if provided.is_none() {
+            return Err(ApiError::coded(
+                StatusCode::UNAUTHORIZED,
+                "TOKEN_REQUIRED",
+                "请提供 X-FirstBoard-Token 或 Authorization: Bearer。",
+            ));
+        }
+        if provided != Some(expected.as_str()) {
+            return Err(ApiError::coded(
+                StatusCode::FORBIDDEN,
+                "INVALID_TOKEN",
+                "Agent API token 无效。",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn v1_mutation_auth(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+    v1_auth(state, headers)?;
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        let host = headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if origin != format!("http://{host}") {
+            return Err(ApiError::coded(
+                StatusCode::FORBIDDEN,
+                "ORIGIN_BLOCKED",
+                "v1 变更请求必须同源；服务端调用可不带 Origin。",
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn v1_session(state: &AppState, id: &str) -> Result<Arc<AgentSession>, ApiError> {
+    state.get_session(id).await.ok_or_else(|| {
+        ApiError::coded(
+            StatusCode::NOT_FOUND,
+            "AGENT_NOT_FOUND",
+            "Agent 会话不存在或已被清理。",
+        )
+    })
+}
+
+fn v1_control_error(error: ControlError) -> ApiError {
+    let status = if error.code == "AGENT_BUSY" {
+        StatusCode::CONFLICT
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    ApiError::coded(status, error.code, error.message)
+}
+
+fn v1_snapshot(session: &AgentSession, mut snapshot: Value) -> Value {
+    let id = &session.id;
+    let state = snapshot
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("idle");
+    let busy = snapshot
+        .get("busy")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let has_candidates = snapshot
+        .get("candidates")
+        .and_then(Value::as_array)
+        .is_some_and(|v| !v.is_empty());
+    let selected = snapshot
+        .get("selection_confirmed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut allowed = Vec::new();
+    if !busy {
+        allowed.push("discover");
+        allowed.push("reset");
+        if has_candidates {
+            allowed.push("select");
+        }
+        allowed.push("configure");
+        if selected {
+            allowed.push("execute");
+        }
+    }
+    if state == "completed" {
+        allowed.push("artifacts");
+    }
+    if let Some(object) = snapshot.as_object_mut() {
+        object.insert("agent_id".into(), json!(id));
+        object.insert("api_version".into(), json!("v1"));
+        object.insert("allowed_actions".into(), json!(allowed));
+        object.insert(
+            "control".into(),
+            json!({
+                "discover_url": format!("/api/v1/agents/{id}/discoveries"),
+                "select_url": format!("/api/v1/agents/{id}/selection"),
+                "configure_url": format!("/api/v1/agents/{id}/configuration"),
+                "execute_url": format!("/api/v1/agents/{id}/executions"),
+                "messages_url": format!("/api/v1/agents/{id}/messages"),
+                "status_url": format!("/api/v1/agents/{id}"),
+            }),
+        );
+        if object.get("report").is_some_and(|v| !v.is_null()) {
+            object.insert(
+                "artifacts".into(),
+                json!({
+                    "workbench_url": format!("/api/v1/agents/{id}/artifacts/workbench"),
+                    "bom_url": format!("/api/v1/agents/{id}/artifacts/bom"),
+                    "report_url": format!("/api/v1/agents/{id}/artifacts/report"),
+                }),
+            );
+        }
+    }
+    snapshot
+}
+
+async fn v1_health(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    v1_auth(&state, &headers)?;
+    Ok(Json(json!({
+        "service": "firstboard-agent-api", "api_version": "v1", "status": "ok", "engine": "rust",
+        "authentication": {"required": state.api_token.is_some(), "scheme": "X-FirstBoard-Token"},
+        "capabilities": ["discover", "select", "configure", "execute", "messages", "artifacts"]
+    })))
+}
+
+async fn v1_openapi(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    v1_auth(&state, &headers)?;
+    let path = state
+        .web_root
+        .parent()
+        .unwrap_or(&state.web_root)
+        .join("api/openapi.json");
+    let body = tokio::fs::read(path).await.map_err(|_| {
+        ApiError::coded(
+            StatusCode::NOT_FOUND,
+            "OPENAPI_NOT_FOUND",
+            "OpenAPI 文档尚未生成。",
+        )
+    })?;
+    let mut response = Response::new(Body::from(body));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    response
+        .headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+async fn v1_create_agent(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, ApiError> {
+    v1_mutation_auth(&state, &headers)?;
+    let body = parse_json_object(&headers, &body)?;
+    reject_unknown_fields(&body, &[])?;
+    let session = state.create_session().await?;
+    let snapshot = v1_snapshot(&session, session.snapshot().await);
+    Ok((StatusCode::CREATED, Json(snapshot)))
+}
+
+async fn v1_get_agent(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    v1_auth(&state, &headers)?;
+    let session = v1_session(&state, &id).await?;
+    Ok(Json(v1_snapshot(&session, session.snapshot().await)))
+}
+
+async fn v1_discover(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, ApiError> {
+    v1_mutation_auth(&state, &headers)?;
+    let body = parse_json_object(&headers, &body)?;
+    reject_unknown_fields(&body, &["input"])?;
+    let input = body.get("input").and_then(Value::as_str).ok_or_else(|| {
+        ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_INPUT",
+            "input 必须是非空字符串。",
+        )
+    })?;
+    let session = v1_session(&state, &id).await?;
+    let snapshot = session
+        .control_discover(input.into())
+        .await
+        .map_err(v1_control_error)?;
+    Ok((StatusCode::ACCEPTED, Json(v1_snapshot(&session, snapshot))))
+}
+
+async fn v1_select(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    v1_mutation_auth(&state, &headers)?;
+    let body = parse_json_object(&headers, &body)?;
+    reject_unknown_fields(&body, &["project_uuid", "candidate_index"])?;
+    if body.get("project_uuid").is_some() && body.get("candidate_index").is_some() {
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_CANDIDATE",
+            "project_uuid 与 candidate_index 只能提供一个。",
+        ));
+    }
+    let uuid = body.get("project_uuid").and_then(Value::as_str);
+    let index = body
+        .get("candidate_index")
+        .and_then(Value::as_u64)
+        .map(|v| v as usize);
+    let session = v1_session(&state, &id).await?;
+    let snapshot = session
+        .control_select(uuid, index)
+        .await
+        .map_err(v1_control_error)?;
+    Ok(Json(v1_snapshot(&session, snapshot)))
+}
+
+async fn v1_configure(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    v1_mutation_auth(&state, &headers)?;
+    let body = parse_json_object(&headers, &body)?;
+    reject_unknown_fields(
+        &body,
+        &["signature_text", "preferred_side", "keep_decorative"],
+    )?;
+    let signature = body
+        .get("signature_text")
+        .map(|v| {
+            v.as_str().map(str::to_string).ok_or_else(|| {
+                ApiError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "INVALID_CONFIGURATION",
+                    "signature_text 必须是字符串。",
+                )
+            })
+        })
+        .transpose()?;
+    let side = body
+        .get("preferred_side")
+        .map(|v| {
+            v.as_str().map(str::to_string).ok_or_else(|| {
+                ApiError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "INVALID_CONFIGURATION",
+                    "preferred_side 必须是字符串。",
+                )
+            })
+        })
+        .transpose()?;
+    let keep = body
+        .get("keep_decorative")
+        .map(|v| {
+            v.as_bool().ok_or_else(|| {
+                ApiError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "INVALID_CONFIGURATION",
+                    "keep_decorative 必须是布尔值。",
+                )
+            })
+        })
+        .transpose()?;
+    if signature.is_none() && side.is_none() && keep.is_none() {
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_CONFIGURATION",
+            "至少提供一个可配置字段。",
+        ));
+    }
+    let session = v1_session(&state, &id).await?;
+    let snapshot = session
+        .control_configure(ConfigurationPatch {
+            signature_text: signature,
+            preferred_side: side,
+            keep_decorative: keep,
+        })
+        .await
+        .map_err(v1_control_error)?;
+    Ok(Json(v1_snapshot(&session, snapshot)))
+}
+
+async fn v1_execute(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, ApiError> {
+    v1_mutation_auth(&state, &headers)?;
+    let body = parse_json_object(&headers, &body)?;
+    reject_unknown_fields(&body, &[])?;
+    let session = v1_session(&state, &id).await?;
+    let snapshot = session.control_execute().await.map_err(v1_control_error)?;
+    Ok((StatusCode::ACCEPTED, Json(v1_snapshot(&session, snapshot))))
+}
+
+async fn v1_message(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, ApiError> {
+    v1_mutation_auth(&state, &headers)?;
+    let body = parse_json_object(&headers, &body)?;
+    reject_unknown_fields(&body, &["message"])?;
+    let message = body.get("message").and_then(Value::as_str).ok_or_else(|| {
+        ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_MESSAGE",
+            "message 必须是字符串。",
+        )
+    })?;
+    let session = v1_session(&state, &id).await?;
+    let snapshot = session
+        .control_message(message.into())
+        .await
+        .map_err(v1_control_error)?;
+    Ok((StatusCode::ACCEPTED, Json(v1_snapshot(&session, snapshot))))
+}
+
+async fn v1_reset(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    v1_mutation_auth(&state, &headers)?;
+    let body = parse_json_object(&headers, &body)?;
+    reject_unknown_fields(&body, &[])?;
+    let session = v1_session(&state, &id).await?;
+    let snapshot = session.control_reset().await.map_err(v1_control_error)?;
+    Ok(Json(v1_snapshot(&session, snapshot)))
+}
+
+async fn v1_artifact(
+    State(state): State<AppState>,
+    Path((id, kind)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    v1_auth(&state, &headers)?;
+    if !matches!(kind.as_str(), "workbench" | "bom" | "report") {
+        return Err(ApiError::coded(
+            StatusCode::NOT_FOUND,
+            "ARTIFACT_NOT_FOUND",
+            "kind 仅允许 workbench、bom 或 report。",
+        ));
+    }
+    let session = v1_session(&state, &id).await?;
+    artifact_response(session, &kind).await
+}
+
 async fn health(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
     check_request(&state, &headers, false)?;
     Ok(Json(
-        json!({"service": "firstboard-web-agent", "status": "ok", "version": "1.3.0", "sessions": state.sessions.read().await.len(), "worker_count": 1, "engine": "rust"}),
+        json!({"service": "firstboard-web-agent", "status": "ok", "version": env!("CARGO_PKG_VERSION"), "sessions": state.sessions.read().await.len(), "worker_count": 1, "engine": "rust"}),
     ))
 }
 
@@ -147,7 +538,8 @@ async fn create_session(
     body: Bytes,
 ) -> Result<impl IntoResponse, ApiError> {
     check_request(&state, &headers, true)?;
-    parse_json_object(&headers, &body)?;
+    let body = parse_json_object(&headers, &body)?;
+    reject_unknown_fields(&body, &[])?;
     let session = state.create_session().await?;
     Ok((StatusCode::CREATED, Json(session.snapshot().await)))
 }
@@ -234,6 +626,26 @@ async fn artifact(
     let session = state.get_session(&id).await.ok_or_else(|| {
         ApiError::coded(StatusCode::NOT_FOUND, "SESSION_NOT_FOUND", "会话不存在。")
     })?;
+    artifact_response(session, kind).await
+}
+
+fn safe_disposition(path: &std::path::Path, inline: bool) -> String {
+    let original = path.file_name().unwrap_or_default().to_string_lossy();
+    let sanitized: String = original
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let action = if inline { "inline" } else { "attachment" };
+    format!("{action}; filename=\"firstboard_{sanitized}\"")
+}
+
+async fn artifact_response(session: Arc<AgentSession>, kind: &str) -> Result<Response, ApiError> {
     let path = session.artifact_path(kind).await.ok_or_else(|| {
         ApiError::coded(
             StatusCode::NOT_FOUND,
@@ -245,20 +657,11 @@ async fn artifact(
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let (content_type, disposition) = match kind {
-        "workbench" => ("text/html; charset=utf-8", "inline".to_string()),
-        "bom" => (
-            "text/csv; charset=utf-8",
-            format!(
-                "attachment; filename=\"{}\"",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            ),
-        ),
+        "workbench" => ("text/html; charset=utf-8", safe_disposition(&path, true)),
+        "bom" => ("text/csv; charset=utf-8", safe_disposition(&path, false)),
         _ => (
             "application/json; charset=utf-8",
-            format!(
-                "attachment; filename=\"{}\"",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            ),
+            safe_disposition(&path, false),
         ),
     };
     let mut response = Response::new(Body::from(bytes));
@@ -267,7 +670,8 @@ async fn artifact(
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&disposition).unwrap(),
+        HeaderValue::from_str(&disposition)
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
     );
     response.headers_mut().insert(
         "x-content-type-options",
@@ -349,6 +753,20 @@ async fn map_body_limit_errors(request: axum::http::Request<Body>, next: Next) -
     response
 }
 
+fn reject_unknown_fields(body: &Value, allowed: &[&str]) -> Result<(), ApiError> {
+    if let Some(key) = body
+        .as_object()
+        .and_then(|object| object.keys().find(|key| !allowed.contains(&key.as_str())))
+    {
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "UNKNOWN_FIELD",
+            format!("请求包含未知字段：{key}"),
+        ));
+    }
+    Ok(())
+}
+
 fn parse_json_object(headers: &HeaderMap, body: &Bytes) -> Result<Value, ApiError> {
     let content_type = headers
         .get(header::CONTENT_TYPE)
@@ -401,7 +819,13 @@ fn check_request(
     if let Some(expected) = &state.api_token {
         let provided = headers
             .get("x-firstboard-token")
-            .and_then(|v| v.to_str().ok());
+            .and_then(|v| v.to_str().ok())
+            .or_else(|| {
+                headers
+                    .get(header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer "))
+            });
         if provided != Some(expected.as_str()) {
             return Err(ApiError::coded(
                 StatusCode::FORBIDDEN,
@@ -495,10 +919,10 @@ pub async fn serve_web(
         project_root.join("web"),
         allowed_hosts,
     )
-    .with_api_token(if loopback {
-        None
-    } else {
-        Some(Uuid::new_v4().simple().to_string())
+    .with_api_token(match std::env::var("FIRSTBOARD_API_TOKEN") {
+        Ok(token) if !token.trim().is_empty() => Some(token),
+        _ if !loopback => Some(Uuid::new_v4().simple().to_string()),
+        _ => None,
     });
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     let actual = listener.local_addr()?;

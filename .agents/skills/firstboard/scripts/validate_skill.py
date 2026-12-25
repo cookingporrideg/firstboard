@@ -29,6 +29,9 @@ REQUIRED_RUST_FILES = [
     "rust/crates/firstboard-eda/src/lib.rs",
     "rust/crates/firstboard-cli/src/main.rs",
     "rust/assets/workbench.html",
+    "api/openapi.json",
+    "scripts/firstboard_api_client.py",
+    "docs/AGENT_API.md",
 ]
 
 

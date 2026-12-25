@@ -52,3 +52,7 @@ Rust 二进制直接提供 `http://127.0.0.1:8765`，真实 UI 已完成：
 - 本地视频当前只登记路径和文本线索，未声称完成画面理解。
 - 多 PCB 工程当前只处理首个 PCB；本地几何检查不等于嘉立创EDA 原生 DRC 或制造保证。
 - 未执行 EDA 写入或下单。远程监听需要随机 token，但仍建议仅用于受信网络。
+
+## v1.4 Agent 控制 API
+
+新增 `/api/v1/agents` 结构化控制面、OpenAPI 3.1 与独立标准库客户端。真实 API 完整生命周期及三产物下载通过；详见 [AGENT_API.md](AGENT_API.md) 与 [AGENT_API_VALIDATION.md](AGENT_API_VALIDATION.md)。

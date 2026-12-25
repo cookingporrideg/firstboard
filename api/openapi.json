@@ -1,0 +1,1313 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FirstBoard Agent 控制 API",
+    "version": "1.0.0",
+    "summary": "FirstBoard 的稳定 v1 Agent 控制面：发现、选择、配置、执行、消息与产物。",
+    "description": "FirstBoard 的稳定 v1 Agent 控制面，与旧前端接口 `/api/sessions` 并存。\n\n**鉴权**：本地回环默认无 token；远程监听或配置 token 后，所有 v1 端点（含 health 与 openapi.json）需要请求头 `X-FirstBoard-Token`，或 `Authorization: Bearer <token>`。缺少凭据返回 401 `TOKEN_REQUIRED`（也可能为 `UNAUTHORIZED`），凭据错误返回 403 `INVALID_TOKEN`。mutation（POST/PATCH）若携带与 Host 不同源的 `Origin`，返回 403 `ORIGIN_BLOCKED`。`X-FirstBoard-Client: web` 对 v1 不要求。\n\n**请求约束**：POST/PATCH 的请求体必须是 `application/json` 的 JSON 对象，最大 32 KiB。错误统一为 `{\"error\":{\"code\":\"...\",\"message\":\"...\"}}`。所有 JSON body 只接受白名单字段；出现契约外字段返回 422 `UNKNOWN_FIELD`。create/execute/reset 只允许空对象 `{}`；discoveries 只允许 `input`；selection 只允许 `project_uuid` 或 `candidate_index` 之一；configuration 只允许 `signature_text`、`preferred_side`、`keep_decorative`；messages 只允许 `message`。\n\n**异步轮询**：`discoveries`、`executions`、`messages` 返回 202 只表示任务已受理，不是完成。必须轮询 `GET /api/v1/agents/{id}` 直到 `busy=false`；执行还必须等到 `state=completed` 或 `state=error`。`state=error` 是失败，不要当作成功。\n\n**客户端重定向**：客户端应禁用自动重定向，避免把 token 或 Authorization 带入跨源 Location。\n\n**能力边界**：本 API 只编排 FirstBoard 的发现、候选选择、配置、本地 3D 工作台/BOM/报告生成与读取；不自动写入嘉立创EDA工程、不触发原生 DRC、不自动下单或支付。产物位于当前会话独立目录，工作台 HTML 按不可信内容处理。\n\n机器可读契约同时保存在仓库 `api/openapi.json`，并由 `GET /api/v1/openapi.json` 原样返回。"
+  },
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8765",
+      "description": "本地默认地址；实际地址以启动参数为准。"
+    }
+  ],
+  "security": [
+    {},
+    {
+      "FirstBoardToken": []
+    },
+    {
+      "FirstBoardBearer": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "health",
+      "description": "服务健康与能力发现"
+    },
+    {
+      "name": "agents",
+      "description": "Agent 会话与结构化控制"
+    },
+    {
+      "name": "artifacts",
+      "description": "工作台、BOM 与报告产物"
+    },
+    {
+      "name": "meta",
+      "description": "API 文档"
+    }
+  ],
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "operationId": "v1Health",
+        "summary": "健康检查与服务能力",
+        "description": "返回服务标识、API 版本、鉴权要求和能力列表。启用 token 时同样需要鉴权。",
+        "responses": {
+          "200": {
+            "description": "服务健康。`authentication.required` 表示当前是否要求 token；`capabilities` 列出控制面能力。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "v1OpenApi",
+        "summary": "获取 OpenAPI 3.1 文档",
+        "description": "返回与仓库 `api/openapi.json` 一致的 OpenAPI 3.1 文档。启用 token 时需要鉴权；文件缺失返回 404 `OPENAPI_NOT_FOUND`。",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1.0 JSON 文档。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 3.1.0 文档对象；完整结构以返回内容为准。"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "`OPENAPI_NOT_FOUND`：服务项目根下的 `api/openapi.json` 缺失。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "v1CreateAgent",
+        "summary": "创建 Agent 会话",
+        "description": "创建一个内存 Agent 会话并返回 201 快照。`session_id` 与 `agent_id` 同值；后续操作使用 `agent_id`。创建本身不启动发现或执行任务。请求体只允许空对象 `{}`；任何字段均返回 422 `UNKNOWN_FIELD`。",
+        "requestBody": {
+          "required": true,
+          "description": "固定为空对象 `{}`；任何字段均返回 422 `UNKNOWN_FIELD`。",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAgentRequest"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Agent 已创建，返回初始快照（通常 state=idle、busy=false）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenMutation"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "503": {
+            "$ref": "#/components/responses/SessionLimit"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "v1GetAgent",
+        "summary": "读取 Agent 快照",
+        "description": "读取当前快照；这也是所有异步操作的轮询入口。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前快照。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSnapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundAgent"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/discoveries": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "v1Discover",
+        "summary": "提交发现任务（异步）",
+        "description": "提交链接或硬件外观描述，异步检索候选开源工程。202 只代表已受理；轮询 `GET /api/v1/agents/{id}` 直到 `busy=false`。成功后通常 `state=awaiting_choice` 且 `candidates` 非空；失败时 `state=error` 并给出 `error`。发现会清空旧候选和选择确认，并把 `pick_index` 重置为 0。请求体只允许 `input`；未知字段返回 422 `UNKNOWN_FIELD`。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoverRequest"
+              },
+              "example": {
+                "input": "HoloCubic 透明小电视：透明小方块里有个太空人转圈显示天气"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已受理异步发现任务（不是完成）。响应快照通常 `busy=true`、`state=discovering`；轮询 GET 直到 `busy=false`。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenMutation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundAgent"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictBusy"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/selection": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "v1Select",
+        "summary": "选择当前候选之一",
+        "description": "必须且只能提供 `project_uuid` 或 `candidate_index` 之一；`candidate_index` 为 0 起的当前候选数组索引。只能选择当前候选集合中的项目。成功返回 200，`selection_confirmed=true`、`state=ready`；候选不匹配、越界或字段非法返回 422。请求体只允许 `project_uuid` 或 `candidate_index` 之一；未知字段返回 422 `UNKNOWN_FIELD`。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectionRequest"
+              },
+              "example": {
+                "candidate_index": 0
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "选择已确认，返回快照。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenMutation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundAgent"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictBusy"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/configuration": {
+      "patch": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "v1Configure",
+        "summary": "更新签名与丝印配置",
+        "description": "至少提供一个字段：`signature_text`（1..48 个字符）、`preferred_side`（top/bottom）、`keep_decorative`（布尔）。成功返回 200 快照；保持 `pick_index` 不变，也不会自动执行；需要随后调用 executions 才会生成新报告。请求体只允许这三个配置字段；未知字段返回 422 `UNKNOWN_FIELD`。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigurationPatch"
+              },
+              "example": {
+                "signature_text": "Holo @FirstBoard",
+                "preferred_side": "bottom",
+                "keep_decorative": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "配置已更新，返回快照（pick_index 保持不变）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenMutation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundAgent"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictBusy"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/executions": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "v1Execute",
+        "summary": "启动执行（异步）",
+        "description": "必须已完成候选发现，并通过 selection 明确确认选择；否则返回 422（`INVALID_STATE` 或 `SELECTION_REQUIRED`）。每次执行生成独立运行目录。202 只代表已受理；轮询 GET 直到 `busy=false` 且最终 `state=completed` 或 `state=error`。`completed` 后产物就绪，`error` 时读取快照 `error`。请求体只允许空对象 `{}`；任何字段均返回 422 `UNKNOWN_FIELD`。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "固定为空对象 `{}`；任何字段均返回 422 `UNKNOWN_FIELD`。",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecuteRequest"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已受理异步执行任务（不是完成）。响应快照通常 `busy=true`、`state=running`；轮询 GET 直到终态 `completed` 或 `error`。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenMutation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundAgent"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictBusy"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/messages": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "v1Message",
+        "summary": "发送自然语言控制消息（兼容入口）",
+        "description": "与结构化控制接口共享同一会话状态。`message` 非空且不超过 8000 个字符。有效消息按“选择候选、修改签名、切换面、装饰策略、开始生成、状态、帮助、重新开始、发现”等语义解析；其中发现与开始生成是异步的，返回 202 后仍需轮询 GET。Agent 正忙时返回 409 `AGENT_BUSY`。请求体只允许 `message`；未知字段返回 422 `UNKNOWN_FIELD`。多个动作请拆成多条独立消息，或改用结构化 selection/configuration 后再调用 executions。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageRequest"
+              },
+              "example": {
+                "message": "选第 2 个"
+              }
+            }
+          },
+          "description": "单条消息只表达一个动作；选择、配置与执行请拆成多次调用，或改用结构化 selection/configuration 后再 executions。"
+        },
+        "responses": {
+          "202": {
+            "description": "消息已受理。若消息触发发现或执行，继续轮询 GET 直到 `busy=false`；最终执行状态仍以 `state=completed` 或 `state=error` 判断。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenMutation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundAgent"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictBusy"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/reset": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "v1Reset",
+        "summary": "重置 Agent 上下文",
+        "description": "重置发现、选择、配置与报告，保留同一会话（`agent_id` 不变，消息历史与运行计数保留）；状态回到 `idle`。Agent 正忙时返回 409 `AGENT_BUSY`。请求体只允许空对象 `{}`；任何字段均返回 422 `UNKNOWN_FIELD`。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "固定为空对象 `{}`；任何字段均返回 422 `UNKNOWN_FIELD`。",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetRequest"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已重置，返回快照。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenMutation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundAgent"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictBusy"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/artifacts/{kind}": {
+      "get": {
+        "tags": [
+          "artifacts"
+        ],
+        "operationId": "v1GetArtifact",
+        "summary": "下载产物文件",
+        "description": "返回当前会话已生成产物。`kind=workbench` 为 3D 工作台 HTML（`text/html; charset=utf-8`），`kind=bom` 为立创商城 BOM CSV（`text/csv; charset=utf-8`），`kind=report` 为执行报告 JSON（`application/json; charset=utf-8`）。产物未生成或不在当前会话白名单内返回 404 `ARTIFACT_NOT_READY`；`kind` 非法返回 404 `ARTIFACT_NOT_FOUND`；agent 不存在返回 404 `AGENT_NOT_FOUND`。也可从快照 `artifacts` 中的相对 URL 获取。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentId"
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "description": "产物类型。",
+            "schema": {
+              "$ref": "#/components/schemas/ArtifactKind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "产物文件字节。HTML 为 inline，BOM/报告为 attachment。",
+            "headers": {
+              "Content-Disposition": {
+                "description": "workbench 为 `inline`；bom/report 为 `attachment; filename=\"...\"`。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "固定为 `nosniff`。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "固定为 `no-store`。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "`ARTIFACT_NOT_READY`（产物尚未生成或不在当前会话白名单内）、`ARTIFACT_NOT_FOUND`（kind 非法）或 `AGENT_NOT_FOUND`（agent 不存在）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "FirstBoardToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-FirstBoard-Token",
+        "description": "通过 `X-FirstBoard-Token` 请求头提供 token。本地默认无 token；远程监听或配置了 token 时必需。"
+      },
+      "FirstBoardBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "服务端同时接受 `Authorization: Bearer <token>`，token 与 X-FirstBoard-Token 相同。"
+      }
+    },
+    "parameters": {
+      "AgentId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Agent 会话 ID；`agent_id` 与 `session_id` 同值。",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "请求体无效：Content-Type 必须为 `application/json`，顶层必须是 JSON 对象，且请求体必须为非空（400 `INVALID_JSON`）。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "缺少鉴权凭据。启用 token 且未提供 `X-FirstBoard-Token` 或 `Authorization: Bearer` 时返回 401（`TOKEN_REQUIRED`，也可能为 `UNAUTHORIZED`）。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "`INVALID_TOKEN`（token 错误）或 `HOST_BLOCKED`（Host 校验失败）。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ForbiddenMutation": {
+        "description": "`INVALID_TOKEN`（token 错误）、`HOST_BLOCKED`（Host 校验失败），或 mutation 请求的 `Origin` 与 `Host` 不同源时的 `ORIGIN_BLOCKED`。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFoundAgent": {
+        "description": "`AGENT_NOT_FOUND`：Agent 会话不存在或已被清理。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ConflictBusy": {
+        "description": "`AGENT_BUSY`：Agent 正在执行后台任务。轮询 GET 到 `busy=false` 后重试。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "JSON 请求体超过 32 KiB（413 `BODY_TOO_LARGE`）。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unprocessable": {
+        "description": "字段、候选或状态错误（422）。可能的 code：`INVALID_INPUT`、`UNKNOWN_FIELD`、`INVALID_CANDIDATE`、`NO_CANDIDATES`、`INVALID_CONFIGURATION`、`INVALID_STATE`、`SELECTION_REQUIRED`、`INVALID_MESSAGE`（以服务端返回为准）。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "SessionLimit": {
+        "description": "`SESSION_LIMIT_REACHED`：会话数量达到上限且没有可回收的空闲会话。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "description": "健康检查响应。",
+        "required": [
+          "service",
+          "api_version",
+          "status",
+          "engine",
+          "authentication",
+          "capabilities"
+        ],
+        "properties": {
+          "service": {
+            "const": "firstboard-agent-api"
+          },
+          "api_version": {
+            "const": "v1"
+          },
+          "status": {
+            "const": "ok"
+          },
+          "engine": {
+            "const": "rust"
+          },
+          "authentication": {
+            "type": "object",
+            "required": [
+              "required",
+              "scheme"
+            ],
+            "properties": {
+              "required": {
+                "type": "boolean",
+                "description": "当前服务是否要求 token。本地默认空 token 时为 false；远程监听或配置 token 时为 true。"
+              },
+              "scheme": {
+                "const": "X-FirstBoard-Token"
+              }
+            },
+            "additionalProperties": false
+          },
+          "capabilities": {
+            "type": "array",
+            "description": "控制面能力列表。",
+            "items": {
+              "type": "string",
+              "enum": [
+                "discover",
+                "select",
+                "configure",
+                "execute",
+                "messages",
+                "artifacts"
+              ]
+            },
+            "uniqueItems": true
+          }
+        }
+      },
+      "AgentSnapshot": {
+        "type": "object",
+        "description": "Agent 会话快照；创建、读取、202 受理与控制接口均返回此结构。",
+        "required": [
+          "session_id",
+          "agent_id",
+          "api_version",
+          "state",
+          "busy",
+          "selection_confirmed",
+          "candidates",
+          "config",
+          "report",
+          "artifacts",
+          "error",
+          "created_at",
+          "updated_at",
+          "allowed_actions",
+          "control"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "原始会话 ID。"
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "与 session_id 同值；后续请求使用此 ID。"
+          },
+          "api_version": {
+            "const": "v1"
+          },
+          "state": {
+            "type": "string",
+            "description": "生命周期状态。completed 与 error 是执行终态；error 代表失败。",
+            "enum": [
+              "idle",
+              "discovering",
+              "awaiting_choice",
+              "ready",
+              "running",
+              "completed",
+              "error"
+            ]
+          },
+          "busy": {
+            "type": "boolean",
+            "description": "是否有后台任务正在执行。轮询到 false 才表示当前异步步骤结束。"
+          },
+          "selection_confirmed": {
+            "type": "boolean",
+            "description": "是否已通过 selection 或自然语言明确选择当前候选。"
+          },
+          "messages": {
+            "type": "array",
+            "description": "会话消息历史（含自然语言与 API 动作消息）。",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
+          },
+          "candidates": {
+            "type": "array",
+            "description": "当前候选项目卡；selection 与 candidate_index 均基于此数组。",
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            }
+          },
+          "config": {
+            "$ref": "#/components/schemas/AgentConfig"
+          },
+          "seed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "识别种子（现有实现字段）；尚未发现时为 null。",
+            "additionalProperties": true
+          },
+          "search": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "发现结果摘要（现有实现字段）；尚未发现时为 null。",
+            "additionalProperties": true
+          },
+          "report": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "公开执行报告；尚未生成时为 null。",
+            "additionalProperties": true
+          },
+          "artifacts": {
+            "$ref": "#/components/schemas/Artifacts"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "最近一次错误说明；无错误时为 null。"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "allowed_actions": {
+            "type": "array",
+            "description": "服务端按当前状态计算的可执行动作，例如 discover、reset、select、configure、execute、artifacts。",
+            "items": {
+              "type": "string"
+            }
+          },
+          "control": {
+            "$ref": "#/components/schemas/AgentControl"
+          }
+        }
+      },
+      "AgentConfig": {
+        "type": "object",
+        "description": "签名与丝印配置。configuration PATCH 保持 pick_index 不变。",
+        "required": [
+          "signature_text",
+          "preferred_side",
+          "keep_decorative",
+          "pick_index"
+        ],
+        "properties": {
+          "signature_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "description": "签名文字，1..48 个字符（服务端过滤控制字符）。"
+          },
+          "preferred_side": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom"
+            ],
+            "description": "优先落签面；实际落面以几何求解与报告为准。"
+          },
+          "keep_decorative": {
+            "type": "boolean",
+            "description": "是否保留纯装饰丝印；功能标识与作者署名不受此项影响。"
+          },
+          "pick_index": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "当前选中的 0 起候选索引。"
+          },
+          "selected_number": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "现有前端兼容字段：pick_index + 1。"
+          }
+        }
+      },
+      "AgentControl": {
+        "type": "object",
+        "description": "当前 Agent 的控制端点（相对 URL）。",
+        "required": [
+          "discover_url",
+          "select_url",
+          "configure_url",
+          "execute_url",
+          "messages_url",
+          "status_url"
+        ],
+        "properties": {
+          "discover_url": {
+            "type": "string"
+          },
+          "select_url": {
+            "type": "string"
+          },
+          "configure_url": {
+            "type": "string"
+          },
+          "execute_url": {
+            "type": "string"
+          },
+          "messages_url": {
+            "type": "string"
+          },
+          "status_url": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Artifacts": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "产物相对 URL；报告未生成时为 null。",
+        "required": [
+          "workbench_url",
+          "bom_url",
+          "report_url"
+        ],
+        "properties": {
+          "workbench_url": {
+            "type": "string",
+            "description": "3D 工作台 HTML 的相对 URL。"
+          },
+          "bom_url": {
+            "type": "string",
+            "description": "BOM CSV 的相对 URL。"
+          },
+          "report_url": {
+            "type": "string",
+            "description": "执行报告 JSON 的相对 URL。"
+          }
+        },
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "Candidate": {
+        "type": "object",
+        "description": "候选项目卡。至少包含 index 与 project_uuid；其余为现有项目卡字段。",
+        "required": [
+          "index",
+          "project_uuid"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "0 起候选索引。"
+          },
+          "project_uuid": {
+            "type": "string",
+            "description": "候选工程 UUID，可用于 selection。"
+          },
+          "name": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "editor_url": {
+            "type": "string"
+          },
+          "cover_url": {
+            "type": "string"
+          },
+          "completeness_score": {
+            "type": "number"
+          },
+          "bom_count": {
+            "type": "integer"
+          },
+          "is_pro": {
+            "type": "boolean"
+          },
+          "eda_origin": {
+            "type": "string"
+          },
+          "similarity_reason": {
+            "type": "string"
+          },
+          "extra_parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "firmware_count": {
+            "type": "integer"
+          },
+          "qq_groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "qq_group_links": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "qq_group_numbers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "Message": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "content",
+          "kind",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "description": "统一错误响应。",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "机器可读错误码。契约错误码包括 TOKEN_REQUIRED、UNAUTHORIZED、INVALID_TOKEN、HOST_BLOCKED、ORIGIN_BLOCKED、AGENT_BUSY、AGENT_NOT_FOUND、ARTIFACT_NOT_READY、ARTIFACT_NOT_FOUND、OPENAPI_NOT_FOUND，以及 422 的 INVALID_INPUT、UNKNOWN_FIELD、INVALID_CANDIDATE、NO_CANDIDATES、INVALID_CONFIGURATION、INVALID_STATE、SELECTION_REQUIRED、INVALID_MESSAGE；基础设施错误还包括 INVALID_JSON、BODY_TOO_LARGE、SESSION_LIMIT_REACHED 等。"
+              },
+              "message": {
+                "type": "string",
+                "description": "人类可读错误说明。"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "ArtifactKind": {
+        "type": "string",
+        "enum": [
+          "workbench",
+          "bom",
+          "report"
+        ],
+        "description": "产物类型：3D 工作台、BOM CSV、报告 JSON。"
+      },
+      "CreateAgentRequest": {
+        "type": "object",
+        "description": "只允许空对象 `{}`；任何字段均返回 422 `UNKNOWN_FIELD`。",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "DiscoverRequest": {
+        "type": "object",
+        "required": [
+          "input"
+        ],
+        "properties": {
+          "input": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "视频链接、文章链接或硬件外观描述；去除首尾空白后必须为 1..8000 个字符。"
+          }
+        },
+        "additionalProperties": false,
+        "description": "只允许 `input`；其他字段返回 422 `UNKNOWN_FIELD`。"
+      },
+      "SelectionRequest": {
+        "description": "只允许 `project_uuid` 或 `candidate_index`（二选一）；其他字段返回 422 `UNKNOWN_FIELD`；两个同时提供或都未提供返回 422 `INVALID_CANDIDATE`。",
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "project_uuid"
+            ],
+            "properties": {
+              "project_uuid": {
+                "type": "string",
+                "minLength": 1,
+                "description": "必须是当前候选之一。"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "candidate_index"
+            ],
+            "properties": {
+              "candidate_index": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "0 起当前候选数组索引。"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ConfigurationPatch": {
+        "type": "object",
+        "description": "只允许 `signature_text`、`preferred_side`、`keep_decorative`；其他字段返回 422 `UNKNOWN_FIELD`；至少提供一个字段；保持 pick_index 不变。",
+        "minProperties": 1,
+        "properties": {
+          "signature_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S",
+            "description": "签名文字，1..48 个字符且包含非空白字符。"
+          },
+          "preferred_side": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom"
+            ]
+          },
+          "keep_decorative": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExecuteRequest": {
+        "type": "object",
+        "description": "只允许空对象 `{}`；任何字段均返回 422 `UNKNOWN_FIELD`。",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "MessageRequest": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "自然语言控制消息，非空且不超过 8000 个字符。"
+          }
+        },
+        "additionalProperties": false,
+        "description": "只允许 `message`；其他字段返回 422 `UNKNOWN_FIELD`。单条消息只表达一个动作。"
+      },
+      "ResetRequest": {
+        "type": "object",
+        "description": "只允许空对象 `{}`；任何字段均返回 422 `UNKNOWN_FIELD`。",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  }
+}

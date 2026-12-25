@@ -23,7 +23,7 @@ fn rust_pipeline_generates_real_offline_deliverables() {
         )
         .unwrap();
 
-    assert_eq!(report["agent"], "FirstBoard (一板成真) Rust v1.3");
+    assert_eq!(report["agent"], "FirstBoard (一板成真) Rust v1.4");
     assert_eq!(report["execution_policy"]["require_safe_signature"], false);
     assert!(report["stage1_seed"].is_null());
     assert!(report["stage2_oshwhub"].is_null());

@@ -110,6 +110,34 @@ enum Action {
     Execute,
 }
 
+#[derive(Debug, Clone)]
+pub struct ControlError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl ControlError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+    fn busy() -> Self {
+        Self::new(
+            "AGENT_BUSY",
+            "Agent 正在执行其他任务，请轮询到 busy=false 后再操作。",
+        )
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ConfigurationPatch {
+    pub signature_text: Option<String>,
+    pub preferred_side: Option<String>,
+    pub keep_decorative: Option<bool>,
+}
+
 impl AgentSession {
     pub fn new(
         id: Option<String>,
@@ -141,19 +169,222 @@ impl AgentSession {
         self.inner.lock().await.busy
     }
 
+    pub async fn control_discover(self: &Arc<Self>, input: String) -> Result<Value, ControlError> {
+        let input = input.trim().to_string();
+        if input.is_empty() || input.chars().count() > 8000 {
+            return Err(ControlError::new(
+                "INVALID_INPUT",
+                "input 必须为 1 到 8000 个字符。",
+            ));
+        }
+        {
+            let mut inner = self.inner.lock().await;
+            if inner.busy {
+                return Err(ControlError::busy());
+            }
+            inner.state = "discovering".into();
+            inner.busy = true;
+            inner.error = None;
+            inner.report = None;
+            inner.candidates.clear();
+            inner.discovery = None;
+            inner.selection_confirmed = false;
+            inner.config.pick_index = 0;
+            inner.updated_at = now();
+            inner
+                .messages
+                .push(Message::new("user", &input, "api_discover"));
+            inner.messages.push(Message::new(
+                "assistant",
+                "API 已提交硬件识别与开源候选发现任务。",
+                "text",
+            ));
+        }
+        let session = self.clone();
+        tokio::spawn(async move { session.run_discovery(input).await });
+        Ok(self.snapshot().await)
+    }
+
+    pub async fn control_select(
+        &self,
+        project_uuid: Option<&str>,
+        candidate_index: Option<usize>,
+    ) -> Result<Value, ControlError> {
+        let mut inner = self.inner.lock().await;
+        if inner.busy {
+            return Err(ControlError::busy());
+        }
+        if inner.candidates.is_empty() {
+            return Err(ControlError::new(
+                "NO_CANDIDATES",
+                "请先调用 discoveries 并等待候选返回。",
+            ));
+        }
+        let index = if let Some(uuid) = project_uuid {
+            inner
+                .candidates
+                .iter()
+                .position(|p| p.project_uuid == uuid)
+                .ok_or_else(|| {
+                    ControlError::new("INVALID_CANDIDATE", "project_uuid 不属于当前候选快照。")
+                })?
+        } else if let Some(index) = candidate_index {
+            if index >= inner.candidates.len() {
+                return Err(ControlError::new(
+                    "INVALID_CANDIDATE",
+                    format!(
+                        "candidate_index 超出范围，当前共 {} 个候选。",
+                        inner.candidates.len()
+                    ),
+                ));
+            }
+            index
+        } else {
+            return Err(ControlError::new(
+                "INVALID_CANDIDATE",
+                "必须提供 project_uuid 或 candidate_index。",
+            ));
+        };
+        inner.config.pick_index = index;
+        inner.selection_confirmed = true;
+        inner.state = "ready".into();
+        inner.error = None;
+        inner.updated_at = now();
+        let name = inner.candidates[index].name.clone();
+        inner.messages.push(Message::new(
+            "assistant",
+            format!("API 已选择《{name}》（候选 {}）。", index + 1),
+            "api_select",
+        ));
+        Ok(snapshot_inner(&self.id, &self.created_at, &inner))
+    }
+
+    pub async fn control_configure(
+        &self,
+        patch: ConfigurationPatch,
+    ) -> Result<Value, ControlError> {
+        let mut inner = self.inner.lock().await;
+        if inner.busy {
+            return Err(ControlError::busy());
+        }
+        let mut next = inner.config.clone();
+        if let Some(signature) = patch.signature_text {
+            let signature: String = signature.chars().filter(|c| !c.is_control()).collect();
+            if signature.trim().is_empty() || signature.chars().count() > 48 {
+                return Err(ControlError::new(
+                    "INVALID_CONFIGURATION",
+                    "signature_text 必须为 1 到 48 个字符。",
+                ));
+            }
+            next.signature_text = signature;
+        }
+        if let Some(side) = patch.preferred_side {
+            if side != "top" && side != "bottom" {
+                return Err(ControlError::new(
+                    "INVALID_CONFIGURATION",
+                    "preferred_side 仅允许 top 或 bottom。",
+                ));
+            }
+            next.preferred_side = side;
+        }
+        if let Some(keep) = patch.keep_decorative {
+            next.keep_decorative = keep;
+        }
+        inner.config = next;
+        inner.updated_at = now();
+        inner.messages.push(Message::new(
+            "assistant",
+            "API 已更新签名与丝印偏好；需调用 executions 才会生成新报告。",
+            "api_configure",
+        ));
+        Ok(snapshot_inner(&self.id, &self.created_at, &inner))
+    }
+
+    pub async fn control_execute(self: &Arc<Self>) -> Result<Value, ControlError> {
+        {
+            let mut inner = self.inner.lock().await;
+            if inner.busy {
+                return Err(ControlError::busy());
+            }
+            if inner.discovery.is_none() || inner.candidates.is_empty() {
+                return Err(ControlError::new("INVALID_STATE", "请先完成候选发现。"));
+            }
+            if !inner.selection_confirmed {
+                return Err(ControlError::new(
+                    "SELECTION_REQUIRED",
+                    "执行前必须通过 selection 明确选择候选。",
+                ));
+            }
+            inner.state = "running".into();
+            inner.busy = true;
+            inner.error = None;
+            inner.report = None;
+            inner.updated_at = now();
+            let name = inner.candidates[inner.config.pick_index].name.clone();
+            inner.messages.push(Message::new(
+                "assistant",
+                format!("API 已启动《{name}》的真实工程、3D 与 BOM 生成任务。"),
+                "api_execute",
+            ));
+        }
+        let session = self.clone();
+        tokio::spawn(async move { session.run_execute().await });
+        Ok(self.snapshot().await)
+    }
+
+    pub async fn control_reset(&self) -> Result<Value, ControlError> {
+        let mut inner = self.inner.lock().await;
+        if inner.busy {
+            return Err(ControlError::busy());
+        }
+        let messages = std::mem::take(&mut inner.messages);
+        let run_counter = inner.run_counter;
+        *inner = Inner {
+            messages,
+            run_counter,
+            ..Inner::default()
+        };
+        inner.messages.push(Message::new(
+            "assistant",
+            "API 已重置会话，可提交新的发现任务。",
+            "api_reset",
+        ));
+        Ok(snapshot_inner(&self.id, &self.created_at, &inner))
+    }
+
     pub async fn post_message(self: &Arc<Self>, text: String) -> Result<Value> {
+        self.post_message_internal(text, false)
+            .await
+            .map_err(|error| anyhow!(error.message))
+    }
+
+    pub async fn control_message(self: &Arc<Self>, text: String) -> Result<Value, ControlError> {
+        self.post_message_internal(text, true).await
+    }
+
+    async fn post_message_internal(
+        self: &Arc<Self>,
+        text: String,
+        reject_busy: bool,
+    ) -> Result<Value, ControlError> {
         let text = text.trim().to_string();
         if text.is_empty() {
-            return Err(anyhow!("消息不能为空。"));
+            return Err(ControlError::new("INVALID_MESSAGE", "消息不能为空。"));
         }
         if text.chars().count() > 8000 {
-            return Err(anyhow!("单条消息不能超过 8000 个字符。"));
+            return Err(ControlError::new(
+                "INVALID_MESSAGE",
+                "单条消息不能超过 8000 个字符。",
+            ));
         }
         let mut action = Action::None;
         {
             let mut inner = self.inner.lock().await;
-            inner.messages.push(Message::new("user", &text, "text"));
             if inner.busy {
+                if reject_busy {
+                    return Err(ControlError::busy());
+                }
+                inner.messages.push(Message::new("user", &text, "text"));
                 inner.messages.push(Message::new(
                     "assistant",
                     "当前步骤仍在执行，请等任务结束后再发送新的调整，避免并发修改同一工程。",
@@ -162,6 +393,7 @@ impl AgentSession {
                 inner.updated_at = now();
                 return Ok(snapshot_inner(&self.id, &self.created_at, &inner));
             }
+            inner.messages.push(Message::new("user", &text, "text"));
             let lower = text.to_lowercase();
             match lower.as_str() {
                 "重新开始" | "重置" | "reset" | "/reset" | "新会话" => {

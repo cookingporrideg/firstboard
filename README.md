@@ -24,7 +24,7 @@
 
 ---
 
-## Rust 主实现（v1.3，推荐）
+## Rust 主实现（v1.4，推荐）
 
 项目已建立原生 Rust workspace：`firstboard-core` 负责多源识别/OSHWHub/QQ，`firstboard-eda` 负责工程解析/几何/导出，`firstboard-cli` 负责 Clap CLI、Axum 多轮 Agent 和 Web API。**Rust 不调用 Python**；现有 `web/` 仅负责浏览器展示，嘉立创EDA 内执行片段仍保留必要 JavaScript。
 
@@ -36,6 +36,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\firstboard\scripts\car
 ```
 
 真实联网测试使用 `test -p firstboard-core --test online -- --ignored --nocapture`。架构见 [docs/RUST_ARCHITECTURE.md](docs/RUST_ARCHITECTURE.md)。
+
+---
+
+## Agent 控制 API（v1.4）
+
+Rust Web 服务现同时提供稳定的外部控制面 `/api/v1/agents` 与原网页会话 API。外部程序可直接创建 Agent、提交发现、按 UUID/序号选候选、修改配置、执行、轮询状态和下载产物，无需拼接自然语言指令。
+
+```powershell
+# 本地默认无需 token；显式设置后所有 API 均需携带
+$env:FIRSTBOARD_API_TOKEN = '<YOUR_TOKEN>'
+D:\AI\firstboard\target\release\firstboard.exe web --host 127.0.0.1 --port 8765
+
+# 独立标准库客户端：完整 API 控制与产物下载
+D:\Software\Miniconda\python.exe D:\AI\firstboard\scripts\firstboard_api_client.py demo `
+  --base-url http://127.0.0.1:8765 --token $env:FIRSTBOARD_API_TOKEN `
+  --input '刷到一个桌面透明小方块棱镜屏幕，里面有个太空人转圈显示天气' `
+  --candidate-index 0 --signature-text 'API @FirstBoard' --output-dir D:\AI\firstboard\output\api_demo
+```
+
+也支持 `Authorization: Bearer <token>`。完整契约见 [docs/AGENT_API.md](docs/AGENT_API.md) 与 [api/openapi.json](api/openapi.json)，运行时提供 `GET /api/v1/openapi.json`。API 只控制 FirstBoard Agent，不会自动写入嘉立创EDA 或下单。
 
 ---
 
@@ -213,3 +233,5 @@ D:\AI\firstboard\
 - 2026-12-24　升级 v1.2：默认 DRC/签名几何预检仅提示不阻断导出；新增开源项目 QQ 邀请链接/群号提取与展示；M4 完成小白三步首页、3D 导览和进阶折叠区；通过真实浏览器交互验收并建立本地 Git 版本基线。
 
 - 2026-12-24　落地 Rust 原生重写：`firstboard-core` / `firstboard-eda` / `firstboard-cli` workspace，原生 Axum Web、真实 Std/Pro 解析与 7 层 SVG；补齐远程 token、会话上限、统一 API 错误码和输出递归保护。详见 [docs/RUST_ARCHITECTURE.md](docs/RUST_ARCHITECTURE.md) 与 [docs/RUST_VALIDATION.md](docs/RUST_VALIDATION.md)。
+
+- 2026-12-25　升级 v1.4：新增 `/api/v1/agents` 结构化 Agent 控制面、token/Bearer 鉴权、原子配置与忙时冲突语义；提供 OpenAPI 3.1、19 项客户端测试、独立 demo 客户端及真实 API 全生命周期与三产物下载证据。详见 [docs/AGENT_API.md](docs/AGENT_API.md) 和 [docs/AGENT_API_VALIDATION.md](docs/AGENT_API_VALIDATION.md)。

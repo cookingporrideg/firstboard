@@ -193,7 +193,7 @@ impl RustPipeline {
         let report_path = run_dir.join(format!("{slug}_e2e_report.json"));
         let has_discovery = !discovery.seed.raw_input.is_empty();
         let report = json!({
-            "agent": "FirstBoard (一板成真) Rust v1.3",
+            "agent": "FirstBoard (一板成真) Rust v1.4",
             "llm_backend": if has_discovery { discovery.seed.llm_backend.clone() } else { std::env::var("FIRSTBOARD_LLM_MODEL").unwrap_or_else(|_| "builtin_hardware_lexicon".into()) },
             "execution_policy": {"strict_pick": strict_pick, "require_safe_signature": false, "engine": "rust"},
             "stage1_seed": if has_discovery { json!(discovery.seed) } else { Value::Null },

@@ -20,8 +20,8 @@
 |---|---|
 | 项目名称 | **一板成真 FirstBoard —— 面向零基础小白的「短视频种草 → 人生第一块 PCB」硬件复刻启蒙 Agent** |
 | 参赛赛道 | **AI Agent 赛道**（独立 Agent + CLI / EasyEDA Pro Bridge 协同） |
-| 作品形态 | 本地可运行的 Python Agent + 单文件交互式 HTML 工作台 + EasyEDA Pro 在线桥接脚本 |
-| 运行方式 | `python firstboard.py doctor` / `python firstboard.py run ...` |
+| 作品形态 | **Rust 原生 Agent + CLI / Axum Agent 控制 API + Web 多轮界面 + 独立 3D 工作台**，保留 EasyEDA Pro Bridge 协同 |
+| 运行方式 | `target/release/firstboard.exe doctor` / `run ...` / `web --open`；外部程序通过 `/api/v1/agents` 控制 |
 | 核心输入 | B 站视频链接、公众号文章、抖音分享口令、本地视频、纯文字外观描述，或本地 EDA 工程 |
 | 核心输出 | 无损回写的签名工程、7 层 3D 工作台 HTML、立创商城 BOM CSV、结构化 `*_e2e_report.json` |
 | 工程基线 | 嘉立创EDA专业版 V3/V4 `.eprj3` / `.epro2` / `.epcb2`，立创开源广场 PCB 图元 JSON |
@@ -239,6 +239,17 @@ Stage 1 的关键结构字段：
 - **G4**：功能丝印与作者署名优先保护；签名几何预检只作参考，不阻断开源项目复刻与导出。
 - **G5**：交付不是一份文字建议，而是可打开的 3D 工作台、可上传的 BOM 和可导入的工程。
 - **G6**：模型可换、EDA 可离线、每步有结构化证据。
+
+---
+
+### 4.4 Agent API 控制验收（v1.4 工程补充）
+
+- 稳定控制面：`/api/v1/agents`，覆盖创建、发现、按 UUID/序号选择、配置、执行、状态、消息、重置与产物下载。
+- 机器可读契约：`api/openapi.json`（OpenAPI 3.1）与运行时 `GET /api/v1/openapi.json`。
+- 可复现客户端：`scripts/firstboard_api_client.py demo`，不依赖第三方库，不操作浏览器 UI。
+- 真实证据：3 个候选、按 UUID 选择、`API Control @FirstBoard`、执行 `completed`、3D/BOM/报告均 HTTP 200 且有 SHA256。
+- 安全与真实性：token/Bearer、32KiB JSON、显式候选、忙时 409、202 必须轮询；不自动写 EDA 或下单。
+- 详见 [Agent API 指南](AGENT_API.md) 与 [实测验收记录](AGENT_API_VALIDATION.md)。
 
 ---
 
