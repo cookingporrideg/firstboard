@@ -1,6 +1,7 @@
 # 一板成真 FirstBoard (`firstboard`)
 
-> 建立：2026-12-23　|　类别：B（其他 AI 工具 / 嘉立创EDA AI Agent 赛道参赛原型，支持接入本地与云端多模型）
+> 建立：2026-12-23　|　类别：B（其他 AI 工具 / 嘉立创EDA AI Agent 赛道参赛作品，支持接入本地与云端多模型）  
+> 参赛话题：**#嘉立创EDA AI生态热身赛**　|　立项与目标验收表：[docs/CONTEST_PROPOSAL.md](docs/CONTEST_PROPOSAL.md)
 
 ## 是什么
 
