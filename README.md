@@ -155,7 +155,7 @@ D:\Software\Miniconda\python.exe D:\AI\firstboard\.agents\skills\firstboard\scri
   - 赛事立项申报书（`docs/CONTEST_PROPOSAL.md`）与零基础小白实操手册（`docs/BEGINNER_GUIDE.md`）配套齐全。
 - **已知问题与后续计划**：
   - Web 会话当前为单机内存态，未实现跨重启恢复、多用户鉴权与工程文件上传；本地 `.eprj3/.epro2` 工程仍推荐走 CLI。
-  - 3D 工作台在 Web 中以沙箱 iframe + CSP 隔离，禁止直接调用会话 API 或 EDA Bridge；真实在线写 EDA/原生 DRC/下单仍需单独确认并联调。
+  - 3D 工作台在 Web 中以沙箱 iframe + CSP 隔离，禁止直接调用会话 API 或 EDA Bridge；**嘉立创EDA V4.1.117 半离线模式的真实 Bridge、工程/PCB 读取、丝印写入与原生 DRC 已于 2026-12-27 联调**，见 [ONLINE_BRIDGE_VALIDATION.md](docs/ONLINE_BRIDGE_VALIDATION.md)。下单、支付仍未执行。
   - 抖音网页端直链在未登录时普遍带平台滑块限制，当前通过「清洗抖音分享口令文案 + 话题标签」或「拖入已下载本地视频抽帧」合规解析（不触碰任何平台反爬/验证码）；
   - 立创开源广场部分纯云端专业版（`origin == "pro"` 且未上传 `.epro2` 附件）工程需在登录态克隆至嘉立创EDA专业版客户端后通过本地 `easyeda-bridge` 在线操控。CLI 默认会按可解析性顺延或补充同主题标准版图元；Web 严格模式不会替换用户所选工程，而是提示重新选择。
 
@@ -236,3 +236,5 @@ D:\AI\firstboard\
 - 2026-12-24　落地 Rust 原生重写：`firstboard-core` / `firstboard-eda` / `firstboard-cli` workspace，原生 Axum Web、真实 Std/Pro 解析与 7 层 SVG；补齐远程 token、会话上限、统一 API 错误码和输出递归保护。详见 [docs/RUST_ARCHITECTURE.md](docs/RUST_ARCHITECTURE.md) 与 [docs/RUST_VALIDATION.md](docs/RUST_VALIDATION.md)。
 
 - 2026-12-25　升级 v1.4：新增 `/api/v1/agents` 结构化 Agent 控制面、token/Bearer 鉴权、原子配置与忙时冲突语义；提供 OpenAPI 3.1、19 项客户端测试、独立 demo 客户端及真实 API 全生命周期与三产物下载证据。详见 [docs/AGENT_API.md](docs/AGENT_API.md) 和 [docs/AGENT_API_VALIDATION.md](docs/AGENT_API_VALIDATION.md)。
+
+- 2026-12-27　完成嘉立创EDA专业版 V4.1.117 **半离线模式**在线 Bridge 真机联调：真实打开本地示例工程/PCB、读取图元、写入 `FB Bridge 2026` 并执行签名前后原生 DRC；修复 V4.1 `documentType=3` 兼容。未保存、未下单，详见 [ONLINE_BRIDGE_VALIDATION.md](docs/ONLINE_BRIDGE_VALIDATION.md)。

@@ -287,6 +287,7 @@ class TestFirstBoardStage3And4(unittest.TestCase):
         inspect_js = gen.build_inspect_project_js()
         self.assertIn("eda.dmt_Project.getCurrentProjectInfo()", inspect_js)
         self.assertIn("eda.pcb_Layer.getAllLayers()", inspect_js)
+        self.assertIn("doc.documentType !== 3", inspect_js, "V4.1 real document DTO compatibility")
 
         x_mil = mm_to_mil(15.0)
         y_mil = mm_to_mil(20.0)

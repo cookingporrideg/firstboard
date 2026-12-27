@@ -94,12 +94,12 @@ if (!project) {
   return { ok: false, error: "当前未打开任何工程，请先在嘉立创EDA中打开目标工程。" };
 }
 const doc = await eda.dmt_SelectControl.getCurrentDocumentInfo();
-if (!doc || doc.type !== "PCB") {
+if (!doc || (doc.type !== "PCB" && doc.documentType !== 3)) {
   return {
     ok: false,
     error: "当前激活标签页不是 PCB 文档，请先切换到 PCB 图页。",
     project: { uuid: project.uuid, name: project.friendlyName || project.name || "" },
-    activeDocType: doc ? doc.type : null
+    activeDocType: doc ? (doc.type || doc.documentType) : null
   };
 }
 const layers = await eda.pcb_Layer.getAllLayers();
@@ -150,7 +150,7 @@ if (!project) {{
   return {{ ok: false, error: "未检测到打开的嘉立创EDA工程，请先打开工程并切换到 PCB 页。" }};
 }}
 const doc = await eda.dmt_SelectControl.getCurrentDocumentInfo();
-if (!doc || doc.type !== "PCB") {{
+if (!doc || (doc.type !== "PCB" && doc.documentType !== 3)) {{
   return {{ ok: false, error: "请先在嘉立创EDA中切换到 PCB 文档标签页后再写入签名。" }};
 }}
 
@@ -207,7 +207,7 @@ return {{
         ft_json = json.dumps(file_type, ensure_ascii=False)
         return f"""
 const doc = await eda.dmt_SelectControl.getCurrentDocumentInfo();
-if (!doc || doc.type !== "PCB") {{
+if (!doc || (doc.type !== "PCB" && doc.documentType !== 3)) {{
   return {{ ok: false, error: "请先激活 PCB 文档以导出生产 BOM。" }};
 }}
 const bomFile = await eda.pcb_ManufactureData.getBomFile({fn_json}, {ft_json});
@@ -243,7 +243,7 @@ return {{
         smt_js = "true" if order_smt else "false"
         return f"""
 const doc = await eda.dmt_SelectControl.getCurrentDocumentInfo();
-if (!doc || doc.type !== "PCB") {{
+if (!doc || (doc.type !== "PCB" && doc.documentType !== 3)) {{
   return {{ ok: false, error: "请先在嘉立创EDA中激活 PCB 图页后再发起一键下单。" }};
 }}
 const results = {{}};
@@ -287,7 +287,7 @@ if (!project) {{
   return {{ ok: false, error: "未检测到已打开的工程，请先在嘉立创EDA专业版打开目标工程。" }};
 }}
 const doc = await eda.dmt_SelectControl.getCurrentDocumentInfo();
-if (!doc || doc.type !== "PCB") {{
+if (!doc || (doc.type !== "PCB" && doc.documentType !== 3)) {{
   return {{ ok: false, error: "当前标签页不是 PCB，请先打开 PCB 文档。" }};
 }}
 
